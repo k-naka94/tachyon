@@ -1,0 +1,28 @@
+//! Everything that touches the network or saves a file.
+//!
+//! The rules this crate keeps, whatever the app on top of it does:
+//!
+//! * A device that has not been paired is refused during the TLS handshake.
+//! * No file data is accepted before the person receiving says yes.
+//! * Files are only created inside one folder, and never replace anything.
+//! * A sender never supplies a byte position or length that is used to write.
+
+mod identity;
+mod names;
+mod pairing;
+mod proto;
+mod receive;
+mod send;
+mod staging;
+mod store;
+mod tls;
+
+pub use identity::{DeviceId, Identity};
+pub use names::printable;
+pub use pairing::{join_pairing, new_code};
+pub use receive::{Decision, Offer, Receiver, ReceiverEvents};
+pub use send::{send, Progress, SendError, SendOptions};
+pub use store::{Peer, Store};
+
+/// The port devices listen on.
+pub const DEFAULT_PORT: u16 = 47810;
