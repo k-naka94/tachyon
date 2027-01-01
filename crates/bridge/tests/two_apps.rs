@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lan_drop_bridge::{App, Command, Config, Event};
+use tachyon_bridge::{App, Command, Config, Event};
 
 fn open(dir: &Path, name: &str, port: u16) -> (App, Receiver<Event>) {
     let (tx, rx) = channel();

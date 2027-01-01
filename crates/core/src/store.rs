@@ -27,9 +27,19 @@ pub struct Store {
     lock: Mutex<()>,
 }
 
+/// The app was called lan-drop before it had a name. Moves that folder over, once.
+fn keep_old_pairings(dir: &Path) {
+    let old = dir.with_file_name("lan-drop");
+    if dir.ends_with("tachyon") && !dir.exists() && old.join("device.key").is_file() {
+        // If this fails, the app starts fresh and the devices pair again.
+        let _ = fs::rename(&old, dir);
+    }
+}
+
 impl Store {
     /// Opens the folder, creating it and a new key the first time.
     pub fn open(dir: &Path) -> Result<Self> {
+        keep_old_pairings(dir);
         fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
         private(dir, 0o700)?;
         let path = dir.join("device.key");
@@ -153,4 +163,24 @@ pub(crate) fn private(path: &Path, mode: u32) -> Result<()> {
     #[cfg(not(unix))]
     let _ = (path, mode);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_pairings_from_before_the_name() {
+        let root = tempfile::tempdir().unwrap();
+        let id = Store::open(&root.path().join("lan-drop"))
+            .unwrap()
+            .identity()
+            .id();
+        let new = root.path().join("tachyon");
+        assert!(Store::open(&new).unwrap().identity().id() == id);
+        assert!(!root.path().join("lan-drop").exists());
+        // A later lan-drop folder never replaces the current one.
+        Store::open(&root.path().join("lan-drop")).unwrap();
+        assert!(Store::open(&new).unwrap().identity().id() == id);
+    }
 }

@@ -1,9 +1,9 @@
 #!/bin/sh
-# Runs lan-drop. On 64-bit Intel or AMD Linux it uses the included program.
+# Runs Tachyon. On 64-bit Intel or AMD Linux it uses the included program.
 # Anywhere else, such as a Mac, it builds the program from the source in this folder first.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-ready="$here/bin/lan-drop-linux-x86_64"
+ready="$here/bin/tachyon-linux-x86_64"
 
 if [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] && [ -f "$ready" ]; then
     chmod +x "$ready"
@@ -20,8 +20,8 @@ if ! command -v cargo >/dev/null 2>&1; then
     exit 1
 fi
 
-built="$here/target/release/lan-drop"
-[ -x "$built" ] || echo "Building lan-drop. This happens once and can take a few minutes."
+built="$here/target/release/tachyon"
+[ -x "$built" ] || echo "Building Tachyon. This happens once and can take a few minutes."
 cargo build --quiet --release --locked --manifest-path "$here/Cargo.toml"
 
 # Keep a Mac awake while it runs.

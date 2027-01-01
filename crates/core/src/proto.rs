@@ -138,7 +138,7 @@ pub fn batches(entries: &[Entry]) -> Vec<&[Entry]> {
 
 /// Identifies a transfer by its contents list, so an interrupted one is recognised later.
 pub fn transfer_id(entries: &[Entry]) -> TransferId {
-    let mut hash = blake3::Hasher::new_derive_key("lan-drop v1 transfer");
+    let mut hash = blake3::Hasher::new_derive_key("tachyon v1 transfer");
     for entry in entries {
         let bytes = postcard::to_stdvec(entry).expect("entries always encode");
         hash.update(&(bytes.len() as u64).to_le_bytes());

@@ -1,4 +1,4 @@
-# lan-drop (working name)
+# Tachyon
 
 Sends files, folders, photos and text straight between your own devices over the local network.
 Fedora has an app with a window. The Mac uses the command-line version until its app exists.
@@ -7,7 +7,7 @@ Fedora has an app with a window. The Mac uses the command-line version until its
 
     sh install.sh
 
-Then open **Lan Drop** from your app menu. Run `sh install.sh` again to update it, or
+Then open **Tachyon** from your app menu. Run `sh install.sh` again to update it, or
 `sh install.sh --remove` to remove it.
 
 Add things by dropping them in, pasting, or using the buttons, then press Send. Received files
@@ -17,11 +17,11 @@ go to Downloads. The app receives while its window is open.
 
 The first run builds the program, which needs Rust (`brew install rust`).
 
-- Receive: `sh lan-drop.sh receive`
-- Send: `sh lan-drop.sh send FEDORA-NAME file-or-folder`
-- Pair: `sh lan-drop.sh receive --pair` shows a code to type into the Fedora app.
+- Receive: `sh tachyon.sh receive`
+- Send: `sh tachyon.sh send FEDORA-NAME file-or-folder`
+- Pair: `sh tachyon.sh receive --pair` shows a code to type into the Fedora app.
 
-Run `sh lan-drop.sh` alone to see every command.
+Run `sh tachyon.sh` alone to see every command.
 
 ## How it stays safe
 

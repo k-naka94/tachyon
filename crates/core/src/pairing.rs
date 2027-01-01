@@ -68,7 +68,7 @@ impl CodeKey {
             bail!("a pairing code has {CODE_LEN} letters and digits");
         }
         Ok(Self(blake3::derive_key(
-            "lan-drop v1 pairing code",
+            "tachyon v1 pairing code",
             plain.as_bytes(),
         )))
     }
@@ -89,7 +89,7 @@ impl CodeKey {
     }
 }
 
-const EXPORTER: &[u8] = b"EXPORTER-lan-drop-pairing";
+const EXPORTER: &[u8] = b"EXPORTER-tachyon-pairing";
 
 /// The side showing the code. Returns the new device, or `None` if the code was wrong.
 pub(crate) async fn host<S: AsyncRead + AsyncWrite + Unpin>(

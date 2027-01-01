@@ -19,10 +19,10 @@ int main(int argc, char *argv[]) {
     QQuickWindow::setDefaultAlphaBuffer(true);
 
     QApplication app(argc, argv);
-    app.setApplicationName("lan-drop");
-    app.setApplicationDisplayName("Lan Drop");
-    app.setDesktopFileName("lan-drop");
-    app.setWindowIcon(QIcon::fromTheme("lan-drop", QIcon(":/icon.svg")));
+    app.setApplicationName("tachyon");
+    app.setApplicationDisplayName("Tachyon");
+    app.setDesktopFileName("tachyon");
+    app.setWindowIcon(QIcon::fromTheme("tachyon", QIcon(":/icon.svg")));
     QQuickStyle::setStyle("Basic");
 
     QStringList files;
@@ -32,12 +32,12 @@ int main(int argc, char *argv[]) {
     }
 
     // Opening the app again brings up the window that is already there.
-    const QString service = qEnvironmentVariable("LAN_DROP_SERVICE", "io.github.k_naka94.LanDrop");
+    const QString service = qEnvironmentVariable("TACHYON_SERVICE", "io.github.k_naka94.Tachyon");
     auto bus = QDBusConnection::sessionBus();
     Link link;
     if (bus.isConnected()) {
         if (!bus.registerService(service)) {
-            QDBusInterface(service, "/app", "io.github.k_naka94.LanDrop").call("open", files);
+            QDBusInterface(service, "/app", "io.github.k_naka94.Tachyon").call("open", files);
             return 0;
         }
         bus.registerObject("/app", &link, QDBusConnection::ExportScriptableSlots);

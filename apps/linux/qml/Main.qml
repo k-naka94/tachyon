@@ -7,7 +7,7 @@ Window {
     width: 1000; height: 740
     minimumWidth: 720; minimumHeight: 560
     visible: true
-    title: "Lan Drop"
+    title: "Tachyon"
     color: "transparent"
 
     property var devices: []

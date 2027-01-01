@@ -1,12 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
 <defs>
 <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2338"/><stop offset=".5" stop-color="#15101f"/><stop offset="1" stop-color="#0a080f"/></linearGradient>
-<linearGradient id="r" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#c9b3ff"/><stop offset=".35" stop-color="#7a49dc"/><stop offset="1" stop-color="#3b1f78"/></linearGradient>
-<linearGradient id="w" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset=".6" stop-color="#b694ff"/><stop offset="1" stop-color="#fff"/></linearGradient>
+<linearGradient id="r" gradientUnits="userSpaceOnUse" x1="14" y1="0" x2="114" y2="0"><stop offset="0" stop-color="#d3c1ff"/><stop offset=".4" stop-color="#8352e6"/><stop offset="1" stop-color="#4a288f"/></linearGradient>
+<linearGradient id="w" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset=".6" stop-color="#b694ff"/><stop offset="1" stop-color="#e6dbff"/></linearGradient>
+<linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4efff"/><stop offset="1" stop-color="#a684f2"/></linearGradient>
 </defs>
 <rect x="6" y="6" width="116" height="116" rx="27" fill="url(#b)"/>
-<rect x="6.75" y="6.75" width="114.5" height="114.5" rx="26.2" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
-<g fill="none" stroke="url(#r)"><ellipse cx="64" cy="62" rx="49" ry="23" stroke-width="2.2" stroke-opacity=".6"/><ellipse cx="64" cy="62" rx="42" ry="19" stroke-width="4"/></g>
-<circle cx="64" cy="62" r="24" fill="#000" stroke="url(#w)" stroke-width="3"/>
-<path d="M22.500 65C28 74.500 44.500 81 64 81s36-6.500 41.500-16" fill="none" stroke="url(#r)" stroke-width="5" stroke-linecap="round"/>
+<rect x="6.750" y="6.750" width="114.500" height="114.500" rx="26.200" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.500"/>
+<path d="M16 73A48 17 0 0 1 112 73" fill="none" stroke="url(#r)" stroke-width="6"/>
+<circle cx="64" cy="73" r="27" fill="#000" stroke="url(#w)" stroke-width="3.500"/>
+<path d="M16 72.800A48 17 0 0 0 112 72.800" fill="none" stroke="url(#r)" stroke-width="6"/>
+<rect x="-7" y="-12" width="14" height="24" rx="3.200" fill="url(#t)" transform="translate(98 32) rotate(38)"/>
 </svg>

@@ -1,4 +1,4 @@
-//! The C functions. See `lan_drop.h`.
+//! The C functions. See `tachyon.h`.
 
 use std::{
     ffi::{c_char, c_void, CStr, CString},
@@ -12,7 +12,7 @@ type Callback = extern "C" fn(context: *mut c_void, event: *const c_char);
 
 struct Context(*mut c_void);
 
-// SAFETY: the header requires a context that may be used from any thread until `lan_drop_stop`.
+// SAFETY: the header requires a context that may be used from any thread until `tachyon_stop`.
 #[allow(unsafe_code)]
 unsafe impl Send for Context {}
 #[allow(unsafe_code)]
@@ -40,10 +40,10 @@ unsafe fn read<T: serde::de::DeserializeOwned>(text: *const c_char) -> Option<T>
 }
 
 /// # Safety
-/// See `lan_drop.h`.
+/// See `tachyon.h`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lan_drop_start(
+pub unsafe extern "C" fn tachyon_start(
     config: *const c_char,
     callback: Callback,
     context: *mut c_void,
@@ -68,10 +68,10 @@ pub unsafe extern "C" fn lan_drop_start(
 }
 
 /// # Safety
-/// See `lan_drop.h`.
+/// See `tachyon.h`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lan_drop_do(app: *const App, command: *const c_char) -> bool {
+pub unsafe extern "C" fn tachyon_do(app: *const App, command: *const c_char) -> bool {
     // SAFETY: promised by the caller.
     let (Some(app), Some(command)) = (unsafe { app.as_ref() }, unsafe { read(command) }) else {
         return false;
@@ -80,12 +80,12 @@ pub unsafe extern "C" fn lan_drop_do(app: *const App, command: *const c_char) ->
 }
 
 /// # Safety
-/// See `lan_drop.h`.
+/// See `tachyon.h`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lan_drop_stop(app: *mut App) {
+pub unsafe extern "C" fn tachyon_stop(app: *mut App) {
     if !app.is_null() {
-        // SAFETY: the pointer came from `lan_drop_start` and is given back once.
+        // SAFETY: the pointer came from `tachyon_start` and is given back once.
         let app = unsafe { Box::from_raw(app) };
         let _ = catch_unwind(AssertUnwindSafe(|| app.stop()));
     }

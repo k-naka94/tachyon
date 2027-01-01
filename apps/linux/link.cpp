@@ -1,5 +1,5 @@
 #include "link.h"
-#include "lan_drop.h"
+#include "tachyon.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -23,7 +23,7 @@
 
 Link::Link(QObject *parent) : QObject(parent) {}
 
-Link::~Link() { lan_drop_stop(m_core); }
+Link::~Link() { tachyon_stop(m_core); }
 
 void Link::start() {
     const auto env = [](const char *name, const QString &otherwise) {
@@ -32,13 +32,13 @@ void Link::start() {
     };
     const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     QJsonObject o{
-        {"settings", env("LAN_DROP_SETTINGS", config + "/lan-drop")},
-        {"folder", env("LAN_DROP_FOLDER", QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))},
+        {"settings", env("TACHYON_SETTINGS", config + "/tachyon")},
+        {"folder", env("TACHYON_FOLDER", QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))},
     };
-    if (qEnvironmentVariableIsSet("LAN_DROP_NAME")) o["name"] = qEnvironmentVariable("LAN_DROP_NAME");
-    if (qEnvironmentVariableIsSet("LAN_DROP_PORT")) o["port"] = qEnvironmentVariableIntValue("LAN_DROP_PORT");
-    if (qEnvironmentVariableIsSet("LAN_DROP_WAIT")) o["wait"] = qEnvironmentVariableIntValue("LAN_DROP_WAIT");
-    m_core = lan_drop_start(QJsonDocument(o).toJson(QJsonDocument::Compact).constData(), &Link::heard, this);
+    if (qEnvironmentVariableIsSet("TACHYON_NAME")) o["name"] = qEnvironmentVariable("TACHYON_NAME");
+    if (qEnvironmentVariableIsSet("TACHYON_PORT")) o["port"] = qEnvironmentVariableIntValue("TACHYON_PORT");
+    if (qEnvironmentVariableIsSet("TACHYON_WAIT")) o["wait"] = qEnvironmentVariableIntValue("TACHYON_WAIT");
+    m_core = tachyon_start(QJsonDocument(o).toJson(QJsonDocument::Compact).constData(), &Link::heard, this);
 }
 
 // Runs on one of the core's threads, so it only hands the event to the window's thread.
@@ -51,7 +51,7 @@ void Link::heard(void *context, const char *event) {
 void Link::run(const QVariantMap &command) {
     if (!m_core) return;
     const auto json = QJsonDocument(QJsonObject::fromVariantMap(command)).toJson(QJsonDocument::Compact);
-    if (!lan_drop_do(m_core, json.constData())) qWarning("The core did not understand a command");
+    if (!tachyon_do(m_core, json.constData())) qWarning("The core did not understand a command");
 }
 
 QVariantList Link::look(const QList<QUrl> &urls) const {
@@ -142,9 +142,9 @@ void Link::copy(const QString &text) const { QGuiApplication::clipboard()->setTe
 void Link::notify(const QString &title, const QString &text) {
     QDBusInterface desktop("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications");
     if (!desktop.isValid()) return;
-    const QVariantMap hints{{"desktop-entry", "lan-drop"}};
+    const QVariantMap hints{{"desktop-entry", "tachyon"}};
     // Names come from another device, so nothing in them may be read as markup.
-    const QDBusReply<uint> id = desktop.call("Notify", QGuiApplication::applicationDisplayName(), m_notice, "lan-drop",
+    const QDBusReply<uint> id = desktop.call("Notify", QGuiApplication::applicationDisplayName(), m_notice, "tachyon",
                                              title, text.toHtmlEscaped(), QStringList(), hints, -1);
     if (id.isValid()) m_notice = id.value();
 }

@@ -14,8 +14,8 @@ use rustls::{
 
 use crate::{DeviceId, Identity, Store};
 
-pub const ALPN_TRANSFER: &[u8] = b"lan-drop/1";
-pub const ALPN_PAIR: &[u8] = b"lan-drop-pair/1";
+pub const ALPN_TRANSFER: &[u8] = b"tachyon/1";
+pub const ALPN_PAIR: &[u8] = b"tachyon-pair/1";
 
 /// Which keys the other side may use.
 #[derive(Clone)]

@@ -15,7 +15,7 @@ use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 
 use crate::{printable, DeviceId};
 
-const SERVICE: &str = "_lan-drop._tcp.local.";
+const SERVICE: &str = "_tachyon._tcp.local.";
 
 #[derive(Debug, Clone)]
 pub struct Found {
@@ -44,7 +44,7 @@ pub enum Sighting {
 }
 
 fn tag(id: &DeviceId, nonce: &str) -> String {
-    let mut mac = blake3::Hasher::new_derive_key("lan-drop v1 nearby tag");
+    let mut mac = blake3::Hasher::new_derive_key("tachyon v1 nearby tag");
     mac.update(&id.0);
     mac.update(nonce.as_bytes());
     mac.finalize().to_hex()[..32].to_owned()
@@ -127,7 +127,7 @@ impl Nearby {
             ("t", &tag),
             ("pair", if pairing { "1" } else { "0" }),
         ];
-        let host = format!("lan-drop-{}.local.", self.nonce);
+        let host = format!("tachyon-{}.local.", self.nonce);
         let info = ServiceInfo::new(SERVICE, &self.nonce, &host, "", self.port, &text[..])?
             .enable_addr_auto();
         Ok(self.daemon.register(info)?)

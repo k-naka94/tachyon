@@ -5,12 +5,12 @@
 #include <QVariant>
 #include <QWindow>
 
-struct LanDrop;
+struct Tachyon;
 
 // Everything the window can't do by itself: the core, the clipboard, and the desktop.
 class Link : public QObject {
     Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "io.github.k_naka94.LanDrop")
+    Q_CLASSINFO("D-Bus Interface", "io.github.k_naka94.Tachyon")
 public:
     explicit Link(QObject *parent = nullptr);
     ~Link() override;
@@ -40,7 +40,7 @@ signals:
 private:
     static void heard(void *context, const char *event);
     QString fresh(const QString &name);
-    LanDrop *m_core = nullptr;
+    Tachyon *m_core = nullptr;
     QTemporaryDir m_pasted;
     uint m_notice = 0;
 };

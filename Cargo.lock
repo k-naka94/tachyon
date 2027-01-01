@@ -416,53 +416,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
-name = "lan-drop"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "lan-drop-core",
- "rustix",
- "tokio",
-]
-
-[[package]]
-name = "lan-drop-bridge"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "lan-drop-core",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "lan-drop-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "fs4",
- "getrandom 0.3.4",
- "mdns-sd",
- "postcard",
- "proptest",
- "rcgen",
- "rustix",
- "rustls",
- "serde",
- "serde_json",
- "socket2",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "unicode-normalization",
- "xattr",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -967,6 +920,53 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "tachyon"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rustix",
+ "tachyon-core",
+ "tokio",
+]
+
+[[package]]
+name = "tachyon-bridge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tachyon-core",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "tachyon-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "fs4",
+ "getrandom 0.3.4",
+ "mdns-sd",
+ "postcard",
+ "proptest",
+ "rcgen",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "socket2",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "unicode-normalization",
+ "xattr",
 ]
 
 [[package]]

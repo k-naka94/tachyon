@@ -15,7 +15,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use lan_drop_core::{
+use tachyon_core::{
     join_pairing, new_code, printable, send, Decision, DeviceId, Found, Nearby, Offer, Peer,
     Progress, Receiver, ReceiverEvents, SendError, SendOptions, Sighting, Store, DEFAULT_PORT,
 };

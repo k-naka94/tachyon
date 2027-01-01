@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Context, Result};
-use lan_drop_core::{
+use tachyon_core::{
     join_pairing, new_code, printable, send, Decision, Nearby, Offer, Peer, Progress, Receiver,
     ReceiverEvents, SendError, SendOptions, Sighting, Store, DEFAULT_PORT,
 };
@@ -273,7 +273,7 @@ async fn receive(store: Arc<Store>, into: PathBuf, pair: bool, yes: bool) -> Res
         receiver.open_pairing(&code, PAIRING_TIME)?;
         let me = my_address().map_or("THIS-DEVICE'S-ADDRESS".into(), |a| a.to_string());
         println!("\nTo pair, run this on the other device within 10 minutes:");
-        println!("\n    sh lan-drop.sh pair {me} {code}\n");
+        println!("\n    sh tachyon.sh pair {me} {code}\n");
     }
     println!("Press Ctrl+C to stop.");
 
@@ -452,16 +452,16 @@ fn home() -> Result<PathBuf> {
 }
 
 fn settings_folder() -> Result<PathBuf> {
-    if let Some(folder) = env::var_os("LAN_DROP_SETTINGS") {
+    if let Some(folder) = env::var_os("TACHYON_SETTINGS") {
         return Ok(folder.into());
     }
     if cfg!(target_os = "macos") {
-        return Ok(home()?.join("Library/Application Support/lan-drop"));
+        return Ok(home()?.join("Library/Application Support/tachyon"));
     }
     match env::var_os("XDG_CONFIG_HOME") {
         Some(folder) if Path::new(&folder).is_absolute() => {
-            Ok(PathBuf::from(folder).join("lan-drop"))
+            Ok(PathBuf::from(folder).join("tachyon"))
         }
-        _ => Ok(home()?.join(".config/lan-drop")),
+        _ => Ok(home()?.join(".config/tachyon")),
     }
 }

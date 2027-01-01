@@ -1,5 +1,5 @@
 [package]
-name = "lan-drop"
+name = "tachyon"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 anyhow = "1"
-lan-drop-core = { path = "../core" }
+tachyon-core = { path = "../core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 
 [target.'cfg(unix)'.dependencies]

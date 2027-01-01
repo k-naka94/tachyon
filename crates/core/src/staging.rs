@@ -3,9 +3,9 @@
 //! Everything is built inside a private folder within the destination:
 //!
 //! ```text
-//! Downloads/.lan-drop-incoming/<transfer>/journal   which chunks have arrived
-//! Downloads/.lan-drop-incoming/<transfer>/tree/...  the files, under safe names
-//! Downloads/.lan-drop-incoming/<transfer>/complete  present once every byte is on disk
+//! Downloads/.tachyon-incoming/<transfer>/journal   which chunks have arrived
+//! Downloads/.tachyon-incoming/<transfer>/tree/...  the files, under safe names
+//! Downloads/.tachyon-incoming/<transfer>/complete  present once every byte is on disk
 //! ```
 //!
 //! Only when it is complete does each top-level item move into the destination, under a name
@@ -31,7 +31,7 @@ use crate::{
     DeviceId,
 };
 
-const FOLDER: &str = ".lan-drop-incoming";
+const FOLDER: &str = ".tachyon-incoming";
 const RECORD: usize = 8 + 32;
 /// Unfinished transfers are removed after this long.
 const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -352,7 +352,7 @@ fn mark_as_downloaded(path: &Path) {
         let now = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let value = format!("0081;{now:08x};LAN Drop;");
+        let value = format!("0081;{now:08x};Tachyon;");
         let _ = xattr::set(path, "com.apple.quarantine", value.as_bytes());
     }
     #[cfg(not(target_os = "macos"))]

@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use lan_drop_core::{
+use tachyon_core::{
     join_pairing, new_code, send, Decision, Offer, Peer, Receiver, ReceiverEvents, SendError,
     SendOptions, Store,
 };
@@ -328,7 +328,7 @@ async fn damaged_leftovers_are_sent_again() -> Test {
 
     // The receiving app is closed, and the disk loses part of what it had.
     p.running.abort();
-    let incoming = p.inbox(".lan-drop-incoming");
+    let incoming = p.inbox(".tachyon-incoming");
     let staged = fs::read_dir(&incoming)?.next().unwrap()?.path();
     let file = staged.join("tree/big.bin");
     let mut data = fs::read(&file)?;
