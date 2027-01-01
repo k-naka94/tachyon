@@ -209,3 +209,33 @@ fn own_discovery() {
     a.stop();
     b.stop();
 }
+
+/// Apple's version of the app stops and starts the core within one run.
+#[test]
+fn stopping_frees_the_port_with_phones_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    for _ in 0..3 {
+        let (tx, rx) = channel();
+        let config = Config {
+            settings: tmp.path().join("settings"),
+            folder: tmp.path().join("in"),
+            name: Some("Mac".into()),
+            port: Some(47937),
+            wait: Some(2),
+            own_discovery: true,
+            phones: true,
+            site: None,
+        };
+        let app = App::start(config, move |e| drop(tx.send(e))).unwrap();
+        app.run(Command::InvitePhone);
+        until(&rx, |e| match e {
+            Event::Invite { link, .. } => Some(link.clone()),
+            Event::Trouble { text } => panic!("{text}"),
+            _ => None,
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        app.stop();
+        std::net::TcpListener::bind("0.0.0.0:47937").expect("TCP is free again");
+        std::net::UdpSocket::bind("0.0.0.0:47937").expect("UDP is free again");
+    }
+}

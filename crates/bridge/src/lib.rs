@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex, OnceLock,
+        Arc, Mutex,
     },
     time::{Duration, Instant},
 };
@@ -206,7 +206,8 @@ struct Shared {
     tell: Tell,
     store: Arc<Store>,
     found: Mutex<HashMap<String, Found>>,
-    phones: OnceLock<Arc<Phones>>,
+    /// Emptied when the app stops, because the phones and the window hold on to each other.
+    phones: Mutex<Option<Arc<Phones>>>,
     offers: Mutex<HashMap<u64, (DeviceId, oneshot::Sender<Decision>)>>,
     next_offer: AtomicU64,
     shown: Mutex<Option<Instant>>,
@@ -216,6 +217,10 @@ struct Shared {
 }
 
 impl Shared {
+    fn phones(&self) -> Option<Arc<Phones>> {
+        self.phones.lock().unwrap().clone()
+    }
+
     fn devices(&self) {
         let found = self.found.lock().unwrap();
         let peers = self.store.peers().unwrap_or_default();
@@ -228,7 +233,7 @@ impl Shared {
                 phone: false,
             })
             .collect();
-        if let Some(phones) = self.phones.get() {
+        if let Some(phones) = self.phones() {
             paired.extend(phones.all().into_iter().map(|p| Device {
                 near: phones.is_here(&p.id),
                 id: p.id,
@@ -390,7 +395,7 @@ impl App {
             tell: Arc::new(tell),
             store: store.clone(),
             found: Mutex::default(),
-            phones: OnceLock::new(),
+            phones: Mutex::default(),
             offers: Mutex::default(),
             next_offer: AtomicU64::new(0),
             shown: Mutex::default(),
@@ -426,7 +431,7 @@ impl App {
             let window = Arc::new(Window(shared.clone()));
             let (store, receiver) = (store.clone(), receiver.clone());
             let phones = Phones::start(store, receiver, (name.clone(), host()), site, port, window);
-            let _ = shared.phones.set(phones);
+            *shared.phones.lock().unwrap() = Some(phones);
         }
         let seen = shared.clone();
         let listening = receiver.is_some().then_some(port);
@@ -552,7 +557,7 @@ impl App {
                 }
             }
             Command::EndInvite => {
-                if let Some(phones) = self.shared.phones.get() {
+                if let Some(phones) = self.shared.phones() {
                     phones.end_invite();
                 }
             }
@@ -572,7 +577,7 @@ impl App {
                 self.shared.devices();
             }
             Command::Forget { id } => {
-                let phone = self.shared.phones.get().filter(|p| p.get(&id).is_some());
+                let phone = self.shared.phones().filter(|p| p.get(&id).is_some());
                 let forgotten = match phone {
                     Some(phones) => phones.forget(&id),
                     None => self.shared.store.forget(&id),
@@ -595,7 +600,7 @@ impl App {
     }
 
     fn invite_phone(&self) -> Result<()> {
-        let phones = self.shared.phones.get();
+        let phones = self.shared.phones();
         let phones = phones.context("this device isn't listening")?;
         let at = my_address().context("this device isn't on a network")?;
         let link = phones.invite(at, PHONE_TIME)?;
@@ -672,7 +677,7 @@ impl App {
     }
 
     pub fn stop(self) {
-        if let Some(phones) = self.shared.phones.get() {
+        if let Some(phones) = self.shared.phones.lock().unwrap().take() {
             phones.stop();
         }
         if let Some(nearby) = &self.nearby {
@@ -688,9 +693,9 @@ async fn deliver(
     paths: &[PathBuf],
     wait: Duration,
 ) -> Result<(), (&'static str, String)> {
-    let phone = shared.phones.get().filter(|p| p.get(&to).is_some());
+    let phone = shared.phones().filter(|p| p.get(&to).is_some());
     let name = match phone {
-        Some(phones) => phones.get(&to).map(|p| p.name),
+        Some(ref phones) => phones.get(&to).map(|p| p.name),
         None => shared.store.peer(&to).map(|p| p.name),
     };
     let name = name.ok_or(("failed", "That device isn't paired any more.".to_owned()))?;
@@ -751,7 +756,7 @@ async fn deliver(
     let result = tokio::select! {
         result = async {
             match (phone, shared.store.peer(&to)) {
-                (Some(phones), _) => send_to_phone(phones, to, paths, options, report).await,
+                (Some(phones), _) => send_to_phone(&phones, to, paths, options, report).await,
                 (None, Some(peer)) => send(&shared.store, &peer, paths, options, report).await,
                 (None, None) => Err(anyhow::anyhow!("that device isn't paired any more").into()),
             }
