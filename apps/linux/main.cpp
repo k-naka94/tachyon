@@ -63,6 +63,12 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("sound", &sound);
     engine.load(QUrl("qrc:/qml/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;
+    // What the AppImage sets for itself must not reach the file manager when it opens a folder.
+    if (qEnvironmentVariableIsSet("TACHYON_OWN_QT")) {
+        const QByteArray before = qgetenv("TACHYON_LIBRARIES");
+        before.isEmpty() ? qunsetenv("LD_LIBRARY_PATH") : qputenv("LD_LIBRARY_PATH", before);
+        for (const char *name : {"QT_PLUGIN_PATH", "QML_IMPORT_PATH", "QML2_IMPORT_PATH", "TACHYON_LIBRARIES"}) qunsetenv(name);
+    }
     link.start();
     if (!files.isEmpty()) link.open(files);
     return app.exec();

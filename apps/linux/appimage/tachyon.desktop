@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Tachyon
+Comment=Send files straight to your other devices
+Exec=tachyon-app %U
+Icon=tachyon
+Terminal=false
+Categories=Network;FileTransfer;Qt;
+StartupWMClass=tachyon

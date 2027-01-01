@@ -1,0 +1,21 @@
+#!/bin/sh
+# On a KDE desktop with a recent Qt, this uses the system's Qt, so the window gets KDE's own
+# frosted glass and follows its settings. Anywhere else it uses the copy packed with it.
+here=$(dirname "$(readlink -f "$0")")
+app="$here/usr/bin/tachyon-app"
+own=yes
+case "${XDG_CURRENT_DESKTOP:-}" in *KDE*)
+    if [ "${TACHYON_OWN_QT:-}" != 1 ] && ! ldd "$app" 2>&1 | grep -q "not found"; then
+        core=$(ldd "$app" | sed -n 's/.*libQt6Core[^>]*=> \([^ ]*\).*/\1/p')
+        minor=$(readlink -f "$core" | sed -n 's/.*\.so\.6\.\([0-9]*\).*/\1/p')
+        dir=$(dirname "$core")
+        if [ "${minor:-0}" -ge 6 ] && [ -e "$dir/libKF6WindowSystem.so.6" ] && [ -d "$dir/qt6/qml/QtQuick/Dialogs" ]; then own=no; fi
+    fi ;;
+esac
+if [ "$own" = yes ]; then
+    export TACHYON_LIBRARIES="${LD_LIBRARY_PATH:-}"   # put back once the app runs
+    export LD_LIBRARY_PATH="$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export QT_PLUGIN_PATH="$here/usr/plugins" QML_IMPORT_PATH="$here/usr/qml" QML2_IMPORT_PATH="$here/usr/qml"
+    export TACHYON_OWN_QT=1
+fi
+exec "$app" "$@"

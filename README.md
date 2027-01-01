@@ -1,9 +1,16 @@
 # Tachyon
 
 Sends files, folders, photos and text straight between your own devices over the local network.
-It has an app for Fedora, Mac and iPhone.
+It has an app for Linux, Mac and iPhone.
 
-## Fedora
+## Linux
+
+Download `Tachyon-x86_64.AppImage`, allow it to run (in its Properties, or with `chmod +x`) and open
+it. It needs a 64-bit system from about 2022 or newer. On KDE it uses the desktop's own frosted glass.
+To receive files, your firewall has to allow TCP port 47810, and mDNS so devices can find each other.
+
+To put it in the app menu on Fedora KDE instead, run this in the full package. It also offers to set
+up the firewall:
 
     sh install.sh
 
@@ -44,6 +51,7 @@ when the same things are sent again.
 - Devices pair once with a one-time code. Anything not paired is refused before it can say
   anything, and nothing is saved until the receiving person accepts.
 - Everything is encrypted with TLS 1.3, and each device only accepts the exact key it paired with.
+- If the connection drops, the app says so and carries on by itself when it is back.
 - Files are saved only inside the chosen folder. They never replace a file you have, and the
   app never opens a received file.
 - There is no website, account, cloud service or tracking. It listens on TCP port 47810,
@@ -56,7 +64,7 @@ when the same things are sent again.
 - `crates/core`: networking, security and files. Every app uses it.
 - `crates/bridge`: lets a window in any language drive the core.
 - `crates/cli`: the command-line version.
-- `apps/linux`: the Fedora app, in Qt Quick. The globe is `globe.frag`.
+- `apps/linux`: the Linux app, in Qt Quick. The globe is `globe.frag`. `appimage/build.py` packs it as one file.
 - `apps/apple`: the Mac and iPhone apps, in SwiftUI. `Engine` holds the logic, tested with `sh apps/apple/Tests/run.sh`.
 - `apps/tools`: makes the icon, the sounds and Apple's copy of the globe.
 

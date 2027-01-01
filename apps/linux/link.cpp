@@ -223,6 +223,8 @@ bool Link::frost(QWindow *window) const {
     // also starts on desktops that don't have it.
     using Blur = void (*)(QWindow *, bool, const QRegion &);
     using Has = bool (*)(int);
+    // With the Qt packed in the AppImage, the system's KDE library would mix two copies of Qt.
+    if (qEnvironmentVariableIsSet("TACHYON_OWN_QT")) return false;
     static QLibrary kde(QStringLiteral("KF6WindowSystem"), 6);
     static const auto blur = reinterpret_cast<Blur>(kde.resolve("_ZN14KWindowEffects16enableBlurBehindEP7QWindowbRK7QRegion"));
     static const auto has = reinterpret_cast<Has>(kde.resolve("_ZN14KWindowEffects17isEffectAvailableENS_6EffectE"));
