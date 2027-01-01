@@ -22,8 +22,8 @@ pub use identity::{DeviceId, Identity};
 pub use names::printable;
 pub use nearby::{Card, Found, Nearby, Sighting};
 pub use pairing::{join_pairing, new_code};
-pub use receive::{Decision, Offer, Receiver, ReceiverEvents};
-pub use send::{send, Progress, SendError, SendOptions};
+pub use receive::{Decision, Offer, Receiver, ReceiverEvents, REPLACED};
+pub use send::{send, Progress, SendError, SendOptions, LOST};
 pub use store::{Peer, Store};
 
 /// The port devices listen on.

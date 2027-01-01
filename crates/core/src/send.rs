@@ -30,6 +30,8 @@ use crate::{
 
 /// Below this, extra connections take longer to set up than they save.
 const WORTH_EXTRA: u64 = 64 * CHUNK;
+/// What a transfer that was under way fails with when the other device never comes back.
+pub const LOST: &str = "lost the connection";
 const CONNECT: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone)]
@@ -157,7 +159,7 @@ pub async fn send(
             pause = Duration::from_millis(500);
         }
         if last_progress.elapsed() >= options.retry_for {
-            return Err(error.context("lost the connection").into());
+            return Err(error.context(LOST).into());
         }
         report(Progress::Reconnecting);
         tokio::time::sleep(pause).await;

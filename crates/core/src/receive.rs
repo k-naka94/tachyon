@@ -26,6 +26,8 @@ use crate::{
     DeviceId, Peer, Store,
 };
 
+/// Why a connection ends when its sender has already opened a new one.
+pub const REPLACED: &str = "the sender reconnected";
 const HANDSHAKE: Duration = Duration::from_secs(10);
 const MAX_HANDSHAKES: usize = 32;
 const MAX_CONNECTIONS: usize = 128;
@@ -451,7 +453,7 @@ impl Receiver {
             };
             let next = tokio::select! {
                 next = next => next?,
-                _ = stop.wait_for(|stop| *stop) => bail!("the sender reconnected"),
+                _ = stop.wait_for(|stop| *stop) => bail!(REPLACED),
             };
             let Some((chunk, len)) = next else {
                 return Ok(());

@@ -2,6 +2,7 @@
 //! so the same two functions serve every platform's window.
 
 mod ffi;
+mod pace;
 
 use std::{
     collections::HashMap,
@@ -15,10 +16,12 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use pace::{Beat, Pace};
 use serde::{Deserialize, Serialize};
 use tachyon_core::{
     join_pairing, new_code, printable, send, Decision, DeviceId, Found, Nearby, Offer, Peer,
     Progress, Receiver, ReceiverEvents, SendError, SendOptions, Sighting, Store, DEFAULT_PORT,
+    LOST, REPLACED,
 };
 use tokio::{runtime::Runtime, sync::oneshot, task::AbortHandle};
 
@@ -106,16 +109,26 @@ pub enum Event {
     Waiting {
         seconds: u64,
     },
+    /// `speed` is in bytes per second. `pull` and `rise` shape the sound that builds up
+    /// towards the end, both from 0 to 1.
     Sending {
         done: u64,
         total: u64,
+        #[serde(flatten)]
+        beat: Beat,
     },
+    /// The connection dropped, and it is trying to get it back.
     Reconnecting,
+    /// Nothing has moved for a few seconds, though the connection hasn't ended. Progress
+    /// events start again if it recovers. `from` is set when receiving.
+    Stalled {
+        from: Option<String>,
+    },
     Skipped {
         name: String,
     },
     Sent,
-    /// `why` is one of: declined, no_answer, cancelled, no_space, changed, failed.
+    /// `why` is one of: declined, no_answer, cancelled, no_space, changed, lost, failed.
     NotSent {
         why: &'static str,
         text: String,
@@ -135,6 +148,8 @@ pub enum Event {
         from: String,
         done: u64,
         total: u64,
+        #[serde(flatten)]
+        beat: Beat,
     },
     Received {
         from: String,
@@ -176,6 +191,9 @@ struct Shared {
     offers: Mutex<HashMap<u64, (DeviceId, oneshot::Sender<Decision>)>>,
     next_offer: AtomicU64,
     shown: Mutex<Option<Instant>>,
+    /// One for what is being sent, and one for what is arriving with the sender's name.
+    going: Mutex<Pace>,
+    coming: Mutex<(Pace, String)>,
 }
 
 impl Shared {
@@ -253,13 +271,27 @@ impl ReceiverEvents for Window {
     }
 
     fn progress(&self, from: &Peer, done: u64, total: u64) {
+        let now = Instant::now();
+        let mut coming = self.0.coming.lock().unwrap();
+        coming.0.moved(now, done, total);
+        if coming.1 != from.name {
+            coming.1.clone_from(&from.name);
+        }
         if self.0.tick(done >= total) {
+            let beat = coming.0.beat(now);
+            drop(coming);
             let from = from.name.clone();
-            (self.0.tell)(Event::Receiving { from, done, total });
+            (self.0.tell)(Event::Receiving {
+                from,
+                done,
+                total,
+                beat,
+            });
         }
     }
 
     fn received(&self, from: &Peer, places: &[PathBuf]) {
+        self.0.coming.lock().unwrap().0.reset();
         (self.0.tell)(Event::Received {
             from: from.name.clone(),
             places: places.iter().take(200).cloned().collect(),
@@ -268,6 +300,11 @@ impl ReceiverEvents for Window {
     }
 
     fn interrupted(&self, from: &Peer, why: &str) {
+        // The old connection ending because the sender already has a new one is no news.
+        if why.contains(REPLACED) {
+            return;
+        }
+        self.0.coming.lock().unwrap().0.reset();
         (self.0.tell)(Event::Interrupted {
             from: from.name.clone(),
             text: why.to_owned(),
@@ -312,6 +349,8 @@ impl App {
             offers: Mutex::default(),
             next_offer: AtomicU64::new(0),
             shown: Mutex::default(),
+            going: Mutex::default(),
+            coming: Mutex::default(),
         });
         let port = config.port.unwrap_or(DEFAULT_PORT);
         let bind = |ip: IpAddr| {
@@ -376,7 +415,28 @@ impl App {
             sending: Arc::default(),
         };
         app.publish();
+        app.watch();
         Ok(app)
+    }
+
+    /// Notices when bytes stop moving, long before the connection itself gives up.
+    fn watch(&self) {
+        let shared = self.shared.clone();
+        self.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let now = Instant::now();
+                if shared.going.lock().unwrap().stalled(now) {
+                    (shared.tell)(Event::Stalled { from: None });
+                }
+                let mut coming = shared.coming.lock().unwrap();
+                let from = coming.0.stalled(now).then(|| coming.1.clone());
+                drop(coming);
+                if from.is_some() {
+                    (shared.tell)(Event::Stalled { from });
+                }
+            }
+        });
     }
 
     /// Hands the app what to announce, if it does that itself and this device can be reached.
@@ -399,6 +459,7 @@ impl App {
             Command::Cancel => {
                 if let Some(task) = self.sending.lock().unwrap().take() {
                     task.abort();
+                    self.shared.going.lock().unwrap().reset();
                     tell(Event::NotSent {
                         why: "cancelled",
                         text: "Cancelled. Everything is back.".into(),
@@ -506,6 +567,7 @@ impl App {
         }
         let (shared, wait) = (self.shared.clone(), self.wait);
         let slot = self.sending.clone();
+        shared.going.lock().unwrap().reset();
         let task = self.runtime.spawn(async move {
             let event = match deliver(&shared, to, &paths, wait).await {
                 Ok(()) => Event::Sent,
@@ -513,6 +575,7 @@ impl App {
             };
             // Whoever empties the slot tells the window, so it hears about the end once.
             if slot.lock().unwrap().take().is_some() {
+                shared.going.lock().unwrap().reset();
                 (shared.tell)(event);
             }
         });
@@ -555,12 +618,19 @@ async fn deliver(
             }
             Progress::Sending { done, total } => {
                 let _ = asked.send(false);
+                let now = Instant::now();
+                let mut going = out.going.lock().unwrap();
+                going.moved(now, done, total);
                 if !out.tick(done >= total) {
                     return;
                 }
-                Event::Sending { done, total }
+                let beat = going.beat(now);
+                Event::Sending { done, total, beat }
             }
-            Progress::Reconnecting => Event::Reconnecting,
+            Progress::Reconnecting => {
+                out.going.lock().unwrap().reset();
+                Event::Reconnecting
+            }
         };
         (out.tell)(event);
     };
@@ -603,6 +673,13 @@ async fn deliver(
         SendError::Changed => (
             "changed",
             "Something changed while it was being sent, so nothing was kept. Try again.".into(),
+        ),
+        SendError::Other(e) if e.to_string() == LOST => (
+            "lost",
+            format!(
+                "Couldn't get back to {}. Everything is back. Send it again to carry on from there.",
+                peer.name
+            ),
         ),
         SendError::Other(e) => ("failed", sentence(&format!("{e:#}"))),
     })

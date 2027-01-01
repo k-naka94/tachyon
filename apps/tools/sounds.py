@@ -60,3 +60,9 @@ save('back',room(x,1.4,.24),S,.36)
 # arrive: someone is offering something. One clear note and its octave.
 T=1.3; x=glass(440,T,.34,.28,0,.5)+glass(659.3,T,.55,.30,.14,.5)
 save('offer',room(x,1.8,.28),S,.36)
+# pull: the layer that builds up during a longer transfer. It is played slower at first, a fourth
+# down, and rises to this pitch at the end, where `done` picks up the same notes.
+L=8; n=R*L; t=np.arange(n)/R; pan=.3*lfo(1)[:,None]*np.array([[1,-1]])
+draw=norm(noise(n,R,bump(1150,.45)))*(.6+.4*lfo(8,.1))[:,None]*(1+pan)
+pull=(tone(220,.30,1,.3,.1)+tone(440,.42,2,0)+tone(659.3,.34,2,.5)+tone(880,.10,3,.2))*(.80+.20*lfo(16))[:,None]
+save('pull',pull+draw*.12,R,.34)
