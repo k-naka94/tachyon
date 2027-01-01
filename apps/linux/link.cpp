@@ -3,6 +3,7 @@
 
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
@@ -12,10 +13,13 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QImage>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLibrary>
+#include <QLocale>
 #include <QMimeData>
 #include <QMimeDatabase>
 #include <QRegion>
@@ -89,6 +93,67 @@ QVariantList Link::lookAt(const QStringList &paths) const {
                            {"ext", ext}, {"thumb", thumb}, {"text", QString()}};
     }
     return out;
+}
+
+// A thumbnail the file manager already made, which is how videos and PDFs get a picture.
+static QUrl ready_made(const QFileInfo &info) {
+    const QByteArray url = QUrl::fromLocalFile(info.absoluteFilePath()).toEncoded(QUrl::FullyEncoded);
+    const QString name = QString::fromLatin1(QCryptographicHash::hash(url, QCryptographicHash::Md5).toHex()) + ".png";
+    const QDir cache(QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/thumbnails");
+    for (const char *size : {"xx-large", "x-large", "large"}) {
+        const QFileInfo made(cache.filePath(QLatin1String(size) + '/' + name));
+        if (made.exists() && made.lastModified() >= info.lastModified()) return QUrl::fromLocalFile(made.filePath());
+    }
+    return {};
+}
+
+QVariantMap Link::details(const QString &path) const {
+    static const QMimeDatabase types;
+    const QFileInfo info(path);
+    if (!info.exists()) return {{"line", "This file isn't there any more."}};
+    const QMimeType type = types.mimeTypeForFile(info);
+    const QLocale locale;
+    QStringList line;
+    QVariantMap out;
+    if (info.isDir()) {
+        const auto inside = QDir(path).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).size();
+        line << "Folder" << (inside == 1 ? QStringLiteral("1 item") : QStringLiteral("%1 items").arg(inside));
+        if (QIcon::hasThemeIcon("folder")) out["icon"] = "folder";
+    } else {
+        line << type.comment() << locale.formattedDataSize(info.size(), 1, QLocale::DataSizeSIFormat);
+        for (const QString &name : {type.iconName(), type.genericIconName()})
+            if (!out.contains("icon") && QIcon::hasThemeIcon(name)) out["icon"] = name;
+        if (type.name().startsWith("image/")) {
+            QImageReader reader(path);
+            QSize size = reader.size();
+            if (reader.transformation() & QImageIOHandler::TransformationRotate90) size.transpose();
+            if (size.isValid()) {
+                line.insert(1, QStringLiteral("%1 × %2").arg(size.width()).arg(size.height()));
+                out["size"] = size;
+            }
+        } else if (type.inherits("text/plain")) {
+            QFile file(path);
+            if (file.open(QIODevice::ReadOnly)) {
+                const QByteArray start = file.read(20000);
+                if (!start.contains('\0')) out["text"] = QString::fromUtf8(start) + (file.atEnd() ? "" : "\n…");
+            }
+        } else if (const QUrl picture = ready_made(info); !picture.isEmpty()) {
+            out["thumb"] = picture;
+            out["size"] = QImageReader(picture.toLocalFile()).size();
+        }
+    }
+    line << locale.toString(info.lastModified(), QLocale::ShortFormat);
+    out["line"] = line.join("  ·  ");
+    QString place = info.absolutePath();
+    if (place.startsWith(m_pasted.path())) place = "Pasted";
+    else if (place == QDir::homePath() || place.startsWith(QDir::homePath() + '/')) place.replace(0, QDir::homePath().size(), "~");
+    out["place"] = place;
+    return out;
+}
+
+QUrl Link::folderOf(const QString &path) const {
+    const QString place = QFileInfo(path).absolutePath();
+    return place.startsWith(m_pasted.path()) ? QUrl() : QUrl::fromLocalFile(place);
 }
 
 QString Link::fresh(const QString &name) {

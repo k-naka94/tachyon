@@ -7,9 +7,21 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickImageProvider>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSurfaceFormat>
+
+// The desktop's own icon for a type of file.
+class FileIcons : public QQuickImageProvider {
+public:
+    FileIcons() : QQuickImageProvider(QQuickImageProvider::Pixmap) {}
+    QPixmap requestPixmap(const QString &id, QSize *size, const QSize &wanted) override {
+        const QPixmap icon = QIcon::fromTheme(id, QIcon::fromTheme("unknown")).pixmap(wanted.isValid() ? wanted : QSize(168, 168));
+        if (size) *size = icon.size();
+        return icon;
+    }
+};
 
 int main(int argc, char *argv[]) {
     // The window has to have an alpha channel for the desktop to show through.
@@ -22,7 +34,7 @@ int main(int argc, char *argv[]) {
     app.setApplicationName("tachyon");
     app.setApplicationDisplayName("Tachyon");
     app.setDesktopFileName("tachyon");
-    app.setWindowIcon(QIcon::fromTheme("tachyon", QIcon(":/icon.svg")));
+    app.setWindowIcon(QIcon::fromTheme("tachyon", QIcon(":/icon.png")));
     QQuickStyle::setStyle("Basic");
 
     QStringList files;
@@ -44,6 +56,7 @@ int main(int argc, char *argv[]) {
     }
 
     QQmlApplicationEngine engine;
+    engine.addImageProvider("files", new FileIcons);
     engine.rootContext()->setContextProperty("link", &link);
     engine.load(QUrl("qrc:/qml/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;

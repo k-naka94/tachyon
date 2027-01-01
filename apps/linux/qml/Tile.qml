@@ -23,6 +23,7 @@ Item {
     property real dim: 1
     signal removed()
     signal hovered(bool on)
+    signal tapped()
 
     readonly property bool picture: image.status === Image.Ready
     readonly property real aspect: picture ? image.implicitWidth / Math.max(1, image.implicitHeight) : 1
@@ -66,7 +67,8 @@ Item {
     Text { visible: tile.group === "text"; anchors.fill: parent; anchors.margins: 12; text: tile.words || tile.name; color: "#f4f1fa"; font.pixelSize: 13; wrapMode: Text.Wrap; elide: Text.ElideRight; textFormat: Text.PlainText }
     Rectangle { x: 11; width: parent.width - 22; y: 0; height: 1; color: "#55ffffff"; antialiasing: true }
 
-    HoverHandler { id: over; onHoveredChanged: tile.hovered(hovered) }
+    HoverHandler { id: over; cursorShape: tile.p <= 0 || !tile.removable ? Qt.PointingHandCursor : Qt.ArrowCursor; onHoveredChanged: tile.hovered(hovered) }
+    TapHandler { onTapped: tile.tapped() }
     Rectangle {
         visible: tile.removable && over.hovered && tile.p <= 0
         width: 28; height: 28; radius: 14; x: parent.width - 19; y: -9

@@ -10,8 +10,8 @@ Fedora has an app with a window. The Mac uses the command-line version until its
 Then open **Tachyon** from your app menu. Run `sh install.sh` again to update it, or
 `sh install.sh --remove` to remove it.
 
-Add things by dropping them in, pasting, or using the buttons, then press Send. Received files
-go to Downloads. The app receives while its window is open.
+Add things by dropping them in, pasting, or using the buttons, then press Send. Click any file to see
+it large, remove it, or swap it for another. Received files go to Downloads. The app receives while its window is open.
 
 ## Mac
 

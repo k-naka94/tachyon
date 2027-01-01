@@ -15,6 +15,7 @@ Item {
     property string summary: ""
     property int arrivedCount: 0
     property string hot: ""
+    signal picked(int index, bool mine)
     signal settled()                   // everything flew back, or everything is through
 
     readonly property real unit: Math.max(.62, Math.min(1.5, Math.min(width / 960, height / 640)))
@@ -28,6 +29,10 @@ Item {
     property var arrivals: []
     property var more: ({})            // files past the number worth drawing, by kind
     readonly property int most: 240
+
+    property real drift: 1
+    property bool reading: false       // the big preview is open
+    HoverHandler { id: near }
 
     ListModel { id: items }
     ListModel { id: arrived }
@@ -83,6 +88,18 @@ Item {
         refresh()
         return true
     }
+    // For the big preview: the files in the order they are piled, and changes to one of them.
+    function order(mine) { return (mine ? piles : arrivals).reduce((all, g) => all.concat(g.list), []) }
+    function item(i, mine) { const m = (mine ? items : arrived).get(i); return m ? { path: m.path, name: m.name, group: m.group, ext: m.ext, thumb: m.thumb } : null }
+    function spot(i, mine) { const m = (mine ? tiles : landed).itemAt(i); return m ? Qt.point(m.px, m.py) : Qt.point(cx, cy) }
+    function drop(i) { if (phase === "hold" && i < items.count) { items.remove(i); refresh() } }
+    function swap(i, it) {
+        if (phase !== "hold" || i >= items.count) return false
+        if (paths().includes(it.path)) return false
+        items.set(i, { path: it.path, name: it.name, group: it.group, ext: it.ext, thumb: String(it.thumb), words: it.text || "" })
+        refresh()
+        return true
+    }
     function clear() { items.clear(); more = ({}); answer = ""; progress = -1; phase = "hold"; refresh() }
     function send() {
         answer = ""; why = ""; hot = ""; phase = "flight"
@@ -131,7 +148,9 @@ Item {
 
     function step(dt) {
         t += dt
-        if (!still && !hot) spin += dt * .11
+        // Piles drift on their own, and hold still while the pointer is near so they are easy to click.
+        drift += ((near.hovered || hot || reading ? 0 : 1) - drift) * (1 - Math.exp(-dt * 6))
+        if (!still) spin += dt * .11 * drift
         const goal = phase === "hold" ? 0 : phase === "done" ? 1 : answer === "no" ? 0 : 1
         let home_ = 0, gone = 0, n = 0
         piles.forEach((g, gi) => {
@@ -249,6 +268,7 @@ Item {
             path: model.path; name: model.name; group: model.group; ext: model.ext; thumb: model.thumb; words: model.words
             removable: stage.phase === "hold"
             onHovered: on => { if (stage.phase !== "hold") return; if (on) { cool.stop(); stage.hot = group } else cool.restart() }
+            onTapped: if (stage.phase === "hold") stage.picked(index, true)
             onRemoved: { const at = index; Qt.callLater(() => { items.remove(at); stage.refresh() }) }
         }
     }
@@ -258,9 +278,11 @@ Item {
         id: landed
         model: arrived
         Tile {
+            required property int index
             required property var model
             path: model.path; name: model.name; group: model.group; ext: model.ext; thumb: model.thumb
             removable: false; dim: 0
+            onTapped: stage.picked(index, false)
         }
     }
     Repeater { id: landedChips; model: stage.arrivals; Chip { required property var modelData; text: modelData.label; opacity: 0 } }

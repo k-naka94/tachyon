@@ -21,6 +21,6 @@ target_compile_options(tachyon-app PRIVATE -Wall -Wextra -fstack-protector-stron
 target_link_options(tachyon-app PRIVATE -Wl,-z,relro,-z,now)
 target_link_libraries(tachyon-app PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::Widgets "${BRIDGE}" dl m pthread)
 qt_add_resources(tachyon-app "qml" PREFIX "/" FILES
-  qml/Main.qml qml/Stage.qml qml/Tile.qml qml/Chip.qml qml/PushButton.qml qml/Card.qml qml/PairCard.qml qml/Field.qml icon.svg)
+  qml/Main.qml qml/Stage.qml qml/Tile.qml qml/Chip.qml qml/PushButton.qml qml/Card.qml qml/PairCard.qml qml/Field.qml qml/Preview.qml icon.png)
 qt_add_shaders(tachyon-app "shaders" PREFIX "/" GLSL "100 es,120,150" FILES globe.frag)
 install(TARGETS tachyon-app DESTINATION bin)

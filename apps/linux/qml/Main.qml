@@ -52,6 +52,27 @@ Window {
         offers = offers.slice(1)
     }
 
+    // ---- the big preview ----
+    function look(i, mine) {
+        const it = stage.item(i, mine), all = stage.order(mine)
+        if (!it) { preview.open = false; return }
+        preview.mine = mine; preview.index = i; preview.at = Math.max(0, all.indexOf(i)); preview.of = all.length
+        preview.info = {}; preview.item = it; preview.info = link.details(it.path)
+        if (!preview.open) { preview.from = stage.spot(i, mine); menu.visible = false; preview.open = true }
+    }
+    function turn(by) { const all = stage.order(preview.mine), n = all.length; if (n > 1) look(all[(preview.at + by + n) % n], preview.mine) }
+    function removeShown() { preview.open = false; stage.drop(preview.index) }
+    function swapShown() {
+        const where = link.folderOf(preview.item.path), dialog = preview.item.group === "folder" ? otherFolder : other
+        if (String(where)) dialog.currentFolder = where
+        dialog.open()
+    }
+    function swapTo(list) {
+        if (!list.length || !preview.open) return
+        if (stage.swap(preview.index, list[0])) look(preview.index, true)
+        else { preview.open = false; note = list[0].name + " is already here."; quiet.restart() }
+    }
+
     readonly property string status: {
         const who = target ? target.name : ""
         if (note) return note
@@ -97,7 +118,7 @@ Window {
             case "received":
                 win.receiving = false; stage.progress = -1; win.note = ""
                 win.arrivedPaths = e.places; win.arrivedFrom = e.from
-                stage.arrive(link.lookAt(e.places))
+                preview.open = false; stage.arrive(link.lookAt(e.places))
                 if (!win.active) link.notify("Received from " + e.from, e.count === 1 ? "1 item is in your folder." : e.count + " items are in your folder.")
                 break
             case "interrupted":
@@ -131,15 +152,20 @@ Window {
     Item {
         anchors.fill: parent
         focus: true
-        Keys.onEscapePressed: { menu.visible = false; if (pair.visible) pair.visible = false; else if (stage.phase === "flight") link.run({ do: "cancel" }) }
-        Shortcut { sequences: [StandardKey.Paste]; enabled: !pair.visible; onActivated: win.paste() }
+        Shortcut { sequences: ["Escape"]; onActivated: { menu.visible = false; if (preview.open) preview.open = false; else if (pair.visible) pair.visible = false; else if (stage.phase === "flight") link.run({ do: "cancel" }) } }
+        Shortcut { sequences: [StandardKey.Paste]; enabled: !pair.visible && !preview.open; onActivated: win.paste() }
         Shortcut { sequences: [StandardKey.Open]; onActivated: files.open() }
+        Shortcut { sequences: ["Left"]; enabled: preview.open; onActivated: win.turn(-1) }
+        Shortcut { sequences: ["Right"]; enabled: preview.open; onActivated: win.turn(1) }
+        Shortcut { sequences: [StandardKey.Delete]; enabled: preview.open && preview.mine; onActivated: win.removeShown() }
 
         Stage {
             id: stage
             anchors.fill: parent; anchors.bottomMargin: 70
             lively: win.active || phase === "flight" || progress >= 0 || calling || drop.containsDrag
-            calling: !!win.offer
+            calling: !!win.offer; reading: preview.open
+            onPicked: (index, mine) => win.look(index, mine)
+            onPhaseChanged: if (phase !== "hold") preview.open = false
         }
         DropArea {
             id: drop
@@ -177,6 +203,17 @@ Window {
             }
         }
         PairCard { id: pair; objectName: "pair"; visible: false; anchors.centerIn: stage; z: 800; onClosed: visible = false; onVisibleChanged: if (!visible && code) link.run({ do: "hide_code" }) }
+
+        Preview {
+            id: preview
+            property int index: 0
+            anchors.fill: parent; z: 850
+            onClosed: open = false
+            onStep: by => win.turn(by)
+            onRemoved: win.removeShown()
+            onSwapped: win.swapShown()
+            onLocated: link.show([item.path])
+        }
 
         // ---- bottom bar ----
         Rectangle {
@@ -243,5 +280,7 @@ Window {
         }
     }
     FileDialog { id: files; title: "Add files"; fileMode: FileDialog.OpenFiles; onAccepted: win.add(link.look(selectedFiles)) }
+    FileDialog { id: other; title: "Swap for another file"; onAccepted: win.swapTo(link.look([selectedFile])) }
+    FolderDialog { id: otherFolder; title: "Swap for another folder"; onAccepted: win.swapTo(link.look([selectedFolder])) }
     FolderDialog { id: folder; title: "Add a folder"; onAccepted: win.add(link.look([selectedFolder])) }
 }
