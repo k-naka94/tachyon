@@ -32,6 +32,15 @@ def views():
     return []
 
 
+def evidence():
+    """Keeps what explains a failure: the app's own log, and where it was stuck if it froze."""
+    mine = [l for l in shell("logcat -d", check=False).split("\n") if re.search(r"tachyon|Skipped|Davey|ANR in|CPU usage|Load:", l, re.I)]
+    (shots / "android-log.txt").write_text("\n".join(mine[-400:]))
+    frozen = shell("cat $(ls -t /data/anr/* | head -1)", check=False)
+    (shots / "android-frozen.txt").write_text(frozen[:400_000])
+    print("load:", shell("uptime", check=False).strip(), "| frozen:", len(frozen), flush=True)
+
+
 def find(pattern, seconds=120):
     end, seen = time.time() + seconds, []
     while time.time() < end:
@@ -40,7 +49,7 @@ def find(pattern, seconds=120):
             if re.fullmatch(pattern, v.get("text", "")) or re.fullmatch(pattern, v.get("content-desc", "")): return v
         time.sleep(0.5)
     shot("failed")
-    (shots / "android-log.txt").write_text(shell("logcat -d -t 800", check=False))
+    evidence()
     raise SystemExit(f"never saw {pattern!r}. On screen: {[v.get('text') or v.get('content-desc') for v in seen if v.get('text') or v.get('content-desc')]}")
 
 
@@ -59,7 +68,7 @@ def write(field, text):
         if any(v.get("text") == text for v in views()): return
         print("typed it wrong, trying again", flush=True)
         shell("input keyevent 123 " + "67 " * 40)
-    shot("failed"); raise SystemExit(f"could not type into {field}")
+    shot("failed"); evidence(); raise SystemExit(f"could not type into {field}")
 
 
 def ok(what): print("ok  " + what, flush=True)
@@ -67,6 +76,13 @@ def digest(data): return hashlib.sha256(data).hexdigest()
 def start(): shell(f"am start -W -n {APP}/.Main")
 
 
+adb("root", check=False); time.sleep(3); adb("wait-for-device")
+# A new emulator is busy with its own setup at first, which says nothing about the app.
+for _ in range(20):
+    load = float(re.search(r"average: ([\d.]+)", shell("uptime"))[1])
+    if load < 6: break
+    time.sleep(15)
+print("load before starting:", load, flush=True)
 adb("install", "-r", apk)
 shell("settings put global device_name 'Test phone'")
 shell("logcat -c")
