@@ -118,18 +118,27 @@ for _ in range(20):
     if len(ids) == len(pictures): break
     time.sleep(1)
 if len(ids) != len(pictures): raise SystemExit("the phone's photo library doesn't list the pictures: " + listed)
-for n in ids:
-    print(shell(f"am start -W -a android.intent.action.SEND -t image/png --grant-read-uri-permission -n {APP}/.Main --eu android.intent.extra.STREAM content://media/external/images/media/{n}", check=False).split("\n")[0]); time.sleep(1.5)
+# Two are shared from another app. Android lends what a share carries when an app starts it, but the
+# command line only lends the intent's own address, so that is given too.
+for n in ids[:2]:
+    photo = f"content://media/external/images/media/{n}"
+    shell(f"am start -W -a android.intent.action.SEND -d {photo} -t image/png --grant-read-uri-permission -n {APP}/.Main --eu android.intent.extra.STREAM {photo}"); time.sleep(2)
+find("2 photos.*"); ok("takes shared photos")
+# One is picked with the button, as most people would.
+tap(r"\+"); tap("Photos and videos"); time.sleep(3); shot("picker"); tap(r"Photo taken.*|Photo,.*|Photo"); time.sleep(1); tap(r"Add.*|Done", 60)
+find("3 photos.*"); ok("takes photos from the phone's picker")
 time.sleep(3); shot("orbit")
 size = list(map(int, re.findall(r"\d+", shell("wm size"))[:2]))
 print("on screen:", [v["text"] for v in views() if v.get("text")])
 tap(r"Send to .*"); time.sleep(0.9); shot("sending")
 for _ in range(240):
-    if (inbox / "Note.txt").exists(): break
+    if (inbox / "Note.txt").exists() and len(list(inbox.iterdir())) > 3: break
     time.sleep(0.5)
 if (inbox / "Note.txt").read_text() != "See you at eight": raise SystemExit("the note is wrong")
-for x in pictures:
-    if not (inbox / x.name).exists() or digest((inbox / x.name).read_bytes()) != digest(x.read_bytes()): raise SystemExit(f"{x.name} didn't arrive unchanged: {sorted(y.name for y in inbox.iterdir())}")
+# The picker gives photos names of its own, so the contents are what counts.
+known = {digest(x.read_bytes()) for x in pictures}
+got = [x for x in inbox.iterdir() if digest(x.read_bytes()) in known]
+if len(got) != 3 or len(list(inbox.iterdir())) != 4: raise SystemExit(f"the photos didn't arrive unchanged: {sorted((y.name, y.stat().st_size) for y in inbox.iterdir())}")
 ok(f"sends, {len(list(inbox.iterdir()))} things arrived: {sorted(x.name for x in inbox.iterdir())}")
 find("Ready when you are"); ok("is ready again by itself")
 
