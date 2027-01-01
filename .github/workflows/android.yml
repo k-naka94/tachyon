@@ -1,0 +1,56 @@
+# Builds the Android app and runs it in an emulator against the command-line version. This is a
+# test build: the release key isn't here and never should be.
+name: Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [apps/android/**, .github/workflows/android.yml]
+permissions:
+  contents: read
+concurrency:
+  group: android
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Build
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" >/dev/null
+          KOTLIN_LIB=$(find -L "$(dirname "$(readlink -f "$(command -v kotlinc)")")/.." -name kotlin-stdlib.jar | head -1)
+          JAVA_HOME=$JAVA_HOME_21_X64 PATH=$JAVA_HOME_21_X64/bin:$PATH KOTLIN_LIB=$KOTLIN_LIB sh apps/android/build.sh
+          cargo build --release --locked -p tachyon
+      - name: Start an emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          bin="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$bin/sdkmanager" --install emulator platform-tools "system-images;android-35;google_apis;x86_64" >/dev/null
+          echo no | "$bin/avdmanager" create avd -n phone -k "system-images;android-35;google_apis;x86_64" -d pixel_7
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 >emulator.log 2>&1 &
+          timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'
+      - name: Test
+        run: timeout 900 python3 apps/android/test.py build/android/Tachyon.apk target/release/tachyon shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: android, path: shots, if-no-files-found: ignore, retention-days: 14 }
+  keep:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: android, path: shots }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view builds >/dev/null 2>&1 || gh release create builds --draft --title "Builds to test" --notes "Not released. The newest build of each download."
+          gh release upload builds shots/* --clobber

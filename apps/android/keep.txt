@@ -1,0 +1,6 @@
+-keep class io.github.knaka94.tachyon.Core { *; }
+-keep class io.github.knaka94.tachyon.Main { <init>(); }
+-keep class io.github.knaka94.tachyon.Desk { <init>(); }
+-keep class io.github.knaka94.tachyon.Hold { <init>(); }
+-dontobfuscate
+-dontwarn **
