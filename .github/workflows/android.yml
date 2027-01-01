@@ -32,12 +32,15 @@ jobs:
           bin="$ANDROID_HOME/cmdline-tools/latest/bin"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           yes | "$bin/sdkmanager" --install emulator platform-tools "system-images;android-35;google_apis;x86_64" >/dev/null
           echo no | "$bin/avdmanager" create avd -n phone -k "system-images;android-35;google_apis;x86_64" -d pixel_7
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 >emulator.log 2>&1 &
           timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done' || { tail -40 emulator.log; exit 1; }
       - name: Test
-        run: timeout 900 python3 apps/android/test.py build/android/Tachyon.apk target/release/tachyon shots
+        run: |
+          mkdir -p shots
+          timeout 900 python3 apps/android/test.py build/android/Tachyon.apk target/release/tachyon shots
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: android, path: shots, if-no-files-found: ignore, retention-days: 14 }
