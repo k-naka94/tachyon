@@ -1,0 +1,581 @@
+//! Connects an app's window to the core. Commands go in and events come out, both as JSON,
+//! so the same two functions serve every platform's window.
+
+mod ffi;
+
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result};
+use lan_drop_core::{
+    join_pairing, new_code, printable, send, Decision, DeviceId, Found, Nearby, Offer, Peer,
+    Progress, Receiver, ReceiverEvents, SendError, SendOptions, Sighting, Store, DEFAULT_PORT,
+};
+use serde::{Deserialize, Serialize};
+use tokio::{runtime::Runtime, sync::oneshot, task::AbortHandle};
+
+const PAIRING_TIME: Duration = Duration::from_secs(300);
+/// Progress is shown this often at most.
+const TICK: Duration = Duration::from_millis(60);
+
+#[derive(Debug, Deserialize)]
+pub struct Config {
+    /// Where the key and the list of paired devices live.
+    pub settings: PathBuf,
+    /// Where received files go.
+    pub folder: PathBuf,
+    pub name: Option<String>,
+    pub port: Option<u16>,
+    /// Seconds to wait for the other person before taking everything back.
+    pub wait: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Command {
+    Send { to: DeviceId, paths: Vec<PathBuf> },
+    Cancel,
+    Answer { offer: u64, accept: bool },
+    ShowCode,
+    HideCode,
+    Pair { at: String, code: String },
+    Forget { id: DeviceId },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Device {
+    pub id: DeviceId,
+    pub name: String,
+    pub near: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Stranger {
+    pub name: String,
+    pub at: String,
+    pub pairing: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Event {
+    Ready {
+        name: String,
+        folder: PathBuf,
+        address: Option<String>,
+    },
+    /// Something at startup failed. Sending can still work.
+    Trouble {
+        text: String,
+    },
+    Devices {
+        paired: Vec<Device>,
+        others: Vec<Stranger>,
+    },
+    Waiting {
+        seconds: u64,
+    },
+    Sending {
+        done: u64,
+        total: u64,
+    },
+    Reconnecting,
+    Skipped {
+        name: String,
+    },
+    Sent,
+    /// `why` is one of: declined, no_answer, cancelled, no_space, changed, failed.
+    NotSent {
+        why: &'static str,
+        text: String,
+    },
+    Offer {
+        offer: u64,
+        from: String,
+        names: Vec<String>,
+        top_level: usize,
+        files: usize,
+        bytes: u64,
+    },
+    Withdrawn {
+        offer: u64,
+    },
+    Receiving {
+        from: String,
+        done: u64,
+        total: u64,
+    },
+    Received {
+        from: String,
+        places: Vec<PathBuf>,
+        count: usize,
+    },
+    Interrupted {
+        from: String,
+        text: String,
+    },
+    Code {
+        code: String,
+        seconds: u64,
+        address: Option<String>,
+    },
+    CodeClosed,
+    Paired {
+        id: DeviceId,
+        name: String,
+    },
+    NotPaired {
+        text: String,
+    },
+}
+
+type Tell = Arc<dyn Fn(Event) + Send + Sync>;
+
+struct Shared {
+    tell: Tell,
+    store: Arc<Store>,
+    found: Mutex<HashMap<String, Found>>,
+    offers: Mutex<HashMap<u64, (DeviceId, oneshot::Sender<Decision>)>>,
+    next_offer: AtomicU64,
+    shown: Mutex<Option<Instant>>,
+}
+
+impl Shared {
+    fn devices(&self) {
+        let found = self.found.lock().unwrap();
+        let peers = self.store.peers().unwrap_or_default();
+        let paired = peers
+            .iter()
+            .map(|p| Device {
+                id: p.id,
+                name: p.name.clone(),
+                near: found.values().any(|f| f.is(&p.id)),
+            })
+            .collect();
+        let mut others: Vec<_> = found
+            .values()
+            .filter(|f| !peers.iter().any(|p| f.is(&p.id)))
+            .map(|f| Stranger {
+                name: f.name.clone(),
+                at: f.addr.to_string(),
+                pairing: f.pairing,
+            })
+            .collect();
+        others.sort_by(|a, b| a.name.cmp(&b.name));
+        drop(found);
+        (self.tell)(Event::Devices { paired, others });
+    }
+
+    fn where_is(&self, id: &DeviceId) -> Option<SocketAddr> {
+        let found = self.found.lock().unwrap();
+        found.values().find(|f| f.is(id)).map(|f| f.addr)
+    }
+
+    /// Whether enough time has passed to show progress again.
+    fn tick(&self, done: bool) -> bool {
+        let mut shown = self.shown.lock().unwrap();
+        let due = done || shown.is_none_or(|t| t.elapsed() >= TICK);
+        if due {
+            *shown = Some(Instant::now());
+        }
+        due
+    }
+}
+
+struct Window(Arc<Shared>);
+
+impl ReceiverEvents for Window {
+    fn offer(&self, offer: Offer, answer: oneshot::Sender<Decision>) {
+        let id = self.0.next_offer.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut offers = self.0.offers.lock().unwrap();
+        offers.insert(id, (offer.from.id, answer));
+        drop(offers);
+        (self.0.tell)(Event::Offer {
+            offer: id,
+            from: offer.from.name,
+            names: offer.names,
+            top_level: offer.top_level,
+            files: offer.files,
+            bytes: offer.bytes,
+        });
+    }
+
+    fn offer_withdrawn(&self, from: &Peer) {
+        let mut gone = Vec::new();
+        self.0.offers.lock().unwrap().retain(|id, (who, answer)| {
+            let over = *who == from.id && answer.is_closed();
+            if over {
+                gone.push(*id);
+            }
+            !over
+        });
+        for offer in gone {
+            (self.0.tell)(Event::Withdrawn { offer });
+        }
+    }
+
+    fn progress(&self, from: &Peer, done: u64, total: u64) {
+        if self.0.tick(done >= total) {
+            let from = from.name.clone();
+            (self.0.tell)(Event::Receiving { from, done, total });
+        }
+    }
+
+    fn received(&self, from: &Peer, places: &[PathBuf]) {
+        (self.0.tell)(Event::Received {
+            from: from.name.clone(),
+            places: places.iter().take(200).cloned().collect(),
+            count: places.len(),
+        });
+    }
+
+    fn interrupted(&self, from: &Peer, why: &str) {
+        (self.0.tell)(Event::Interrupted {
+            from: from.name.clone(),
+            text: why.to_owned(),
+        });
+    }
+
+    fn paired(&self, peer: &Peer) {
+        let (id, name) = (peer.id, peer.name.clone());
+        (self.0.tell)(Event::Paired { id, name });
+        self.0.devices();
+    }
+
+    fn wrong_code(&self) {
+        (self.0.tell)(Event::NotPaired {
+            text: "Someone typed a wrong code.".into(),
+        });
+    }
+}
+
+pub struct App {
+    runtime: Runtime,
+    shared: Arc<Shared>,
+    receiver: Option<Arc<Receiver>>,
+    nearby: Option<Arc<Nearby>>,
+    name: String,
+    wait: Duration,
+    sending: Arc<Mutex<Option<AbortHandle>>>,
+}
+
+impl App {
+    pub fn start(config: Config, tell: impl Fn(Event) + Send + Sync + 'static) -> Result<Self> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        let store = Arc::new(Store::open(&config.settings)?);
+        let name = config.name.unwrap_or_else(my_name);
+        let shared = Arc::new(Shared {
+            tell: Arc::new(tell),
+            store: store.clone(),
+            found: Mutex::default(),
+            offers: Mutex::default(),
+            next_offer: AtomicU64::new(0),
+            shown: Mutex::default(),
+        });
+        let port = config.port.unwrap_or(DEFAULT_PORT);
+        let bind = |ip: IpAddr| {
+            runtime.block_on(Receiver::bind(
+                store.clone(),
+                config.folder.clone(),
+                name.clone(),
+                SocketAddr::new(ip, port),
+                Arc::new(Window(shared.clone())),
+            ))
+        };
+        let receiver =
+            bind(Ipv6Addr::UNSPECIFIED.into()).or_else(|_| bind(Ipv4Addr::UNSPECIFIED.into()));
+        let receiver = match receiver {
+            Ok(receiver) => {
+                runtime.spawn(receiver.clone().run());
+                Some(receiver)
+            }
+            Err(e) => {
+                let text = format!("This device can't receive right now: {e:#}");
+                (shared.tell)(Event::Trouble { text });
+                None
+            }
+        };
+        let seen = shared.clone();
+        let listening = receiver.is_some().then_some(port);
+        let nearby = Nearby::start(store.identity().id(), &name, listening, move |sighting| {
+            match sighting {
+                Sighting::Found(f) => seen.found.lock().unwrap().insert(f.key.clone(), f),
+                Sighting::Gone(key) => seen.found.lock().unwrap().remove(&key),
+            };
+            seen.devices();
+        });
+        let nearby = match nearby {
+            Ok(nearby) => Some(Arc::new(nearby)),
+            Err(e) => {
+                let text = format!("Can't look for nearby devices: {e:#}");
+                (shared.tell)(Event::Trouble { text });
+                None
+            }
+        };
+        (shared.tell)(Event::Ready {
+            name: name.clone(),
+            folder: config.folder,
+            address: my_address().map(|a| a.to_string()),
+        });
+        shared.devices();
+        Ok(Self {
+            runtime,
+            shared,
+            receiver,
+            nearby,
+            name,
+            wait: Duration::from_secs(config.wait.unwrap_or(60)),
+            sending: Arc::default(),
+        })
+    }
+
+    pub fn run(&self, command: Command) {
+        let tell = &self.shared.tell;
+        match command {
+            Command::Send { to, paths } => self.send(to, paths),
+            Command::Cancel => {
+                if let Some(task) = self.sending.lock().unwrap().take() {
+                    task.abort();
+                    tell(Event::NotSent {
+                        why: "cancelled",
+                        text: "Cancelled. Everything is back.".into(),
+                    });
+                }
+            }
+            Command::Answer { offer, accept } => {
+                let asked = self.shared.offers.lock().unwrap().remove(&offer);
+                let decision = if accept {
+                    Decision::Accept
+                } else {
+                    Decision::Decline
+                };
+                if asked.is_none_or(|(_, answer)| answer.send(decision).is_err()) {
+                    tell(Event::Withdrawn { offer });
+                }
+            }
+            Command::ShowCode => {
+                if let Err(e) = self.show_code() {
+                    tell(Event::NotPaired {
+                        text: format!("{e:#}"),
+                    });
+                }
+            }
+            Command::HideCode => {
+                if let Some(receiver) = &self.receiver {
+                    receiver.close_pairing();
+                }
+                self.announce_pairing(false);
+                tell(Event::CodeClosed);
+            }
+            Command::Pair { at, code } => self.pair(at, code),
+            Command::Forget { id } => {
+                if let Err(e) = self.shared.store.forget(&id) {
+                    tell(Event::Trouble {
+                        text: format!("{e:#}"),
+                    });
+                }
+                self.shared.devices();
+            }
+        }
+    }
+
+    fn announce_pairing(&self, open: bool) {
+        if let Some(nearby) = &self.nearby {
+            let _ = nearby.set_pairing(open);
+        }
+    }
+
+    fn show_code(&self) -> Result<()> {
+        let receiver = self
+            .receiver
+            .as_ref()
+            .context("this device isn't listening")?;
+        let code = new_code()?;
+        receiver.open_pairing(&code, PAIRING_TIME)?;
+        self.announce_pairing(true);
+        (self.shared.tell)(Event::Code {
+            code,
+            seconds: PAIRING_TIME.as_secs(),
+            address: my_address().map(|a| a.to_string()),
+        });
+        Ok(())
+    }
+
+    fn pair(&self, at: String, code: String) {
+        let (shared, name) = (self.shared.clone(), self.name.clone());
+        self.runtime.spawn(async move {
+            let result = async {
+                let at = address(&at)?;
+                join_pairing(&shared.store, at, &code, &name).await
+            };
+            match result.await {
+                Ok(peer) => {
+                    let (id, name) = (peer.id, peer.name);
+                    (shared.tell)(Event::Paired { id, name });
+                    shared.devices();
+                }
+                Err(e) => (shared.tell)(Event::NotPaired {
+                    text: sentence(&format!("{e:#}")),
+                }),
+            }
+        });
+    }
+
+    fn send(&self, to: DeviceId, paths: Vec<PathBuf>) {
+        let mut sending = self.sending.lock().unwrap();
+        if sending.is_some() {
+            return;
+        }
+        let (shared, wait) = (self.shared.clone(), self.wait);
+        let slot = self.sending.clone();
+        let task = self.runtime.spawn(async move {
+            let event = match deliver(&shared, to, &paths, wait).await {
+                Ok(()) => Event::Sent,
+                Err((why, text)) => Event::NotSent { why, text },
+            };
+            // Whoever empties the slot tells the window, so it hears about the end once.
+            if slot.lock().unwrap().take().is_some() {
+                (shared.tell)(event);
+            }
+        });
+        *sending = Some(task.abort_handle());
+    }
+
+    pub fn stop(self) {
+        if let Some(nearby) = &self.nearby {
+            nearby.stop();
+        }
+        self.runtime.shutdown_timeout(Duration::from_millis(500));
+    }
+}
+
+async fn deliver(
+    shared: &Arc<Shared>,
+    to: DeviceId,
+    paths: &[PathBuf],
+    wait: Duration,
+) -> Result<(), (&'static str, String)> {
+    let peer = shared
+        .store
+        .peer(&to)
+        .ok_or(("failed", "That device isn't paired any more.".to_owned()))?;
+    let options = SendOptions {
+        addr: shared.where_is(&to),
+        ..SendOptions::default()
+    };
+    let (asked, mut asking) = tokio::sync::mpsc::unbounded_channel();
+    let out = shared.clone();
+    let report = move |progress| {
+        let event = match progress {
+            Progress::Skipped(path) => Event::Skipped {
+                name: printable(&path.file_name().unwrap_or_default().to_string_lossy()),
+            },
+            Progress::Waiting => {
+                let _ = asked.send(true);
+                let seconds = wait.as_secs();
+                Event::Waiting { seconds }
+            }
+            Progress::Sending { done, total } => {
+                let _ = asked.send(false);
+                if !out.tick(done >= total) {
+                    return;
+                }
+                Event::Sending { done, total }
+            }
+            Progress::Reconnecting => Event::Reconnecting,
+        };
+        (out.tell)(event);
+    };
+    // Runs out only while the other person is being asked.
+    let patience = async {
+        let mut until = None;
+        loop {
+            let next = async {
+                match until {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                change = asking.recv() => match change {
+                    Some(true) => until = Some(tokio::time::Instant::now() + wait),
+                    Some(false) => until = None,
+                    None => std::future::pending().await,
+                },
+                _ = next => return,
+            }
+        }
+    };
+    let result = tokio::select! {
+        result = send(&shared.store, &peer, paths, options, report) => result,
+        _ = patience => {
+            let text = format!("{} didn't answer. Everything is back.", peer.name);
+            return Err(("no_answer", text));
+        }
+    };
+    result.map_err(|e| match e {
+        SendError::Declined => (
+            "declined",
+            format!("{} declined. Everything is back.", peer.name),
+        ),
+        SendError::NoSpace { .. } => (
+            "no_space",
+            format!("{} doesn't have enough free space.", peer.name),
+        ),
+        SendError::Changed => (
+            "changed",
+            "Something changed while it was being sent, so nothing was kept. Try again.".into(),
+        ),
+        SendError::Other(e) => ("failed", sentence(&format!("{e:#}"))),
+    })
+}
+
+fn sentence(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    let text = first.unwrap_or_default() + letters.as_str();
+    text.trim_end_matches('.').to_owned() + "."
+}
+
+fn address(text: &str) -> Result<SocketAddr> {
+    let text = text.trim();
+    if let Ok(addr) = text.parse::<SocketAddr>() {
+        return Ok(addr);
+    }
+    let ip: IpAddr = text
+        .parse()
+        .with_context(|| format!("{text} isn't an address like 192.168.1.20"))?;
+    Ok(SocketAddr::new(ip, DEFAULT_PORT))
+}
+
+/// This device's address on the local network. Choosing a route sends nothing.
+fn my_address() -> Option<IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_unspecified()).then_some(ip)
+}
+
+fn my_name() -> String {
+    #[cfg(unix)]
+    let name = rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .into_owned();
+    #[cfg(not(unix))]
+    let name = String::new();
+    match name.split('.').next().unwrap_or_default() {
+        "" | "localhost" => "My computer".into(),
+        short => short.into(),
+    }
+}

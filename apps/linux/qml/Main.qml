@@ -1,0 +1,247 @@
+import QtQuick
+import QtQuick.Window
+import QtQuick.Dialogs
+
+Window {
+    id: win
+    width: 1000; height: 740
+    minimumWidth: 720; minimumHeight: 560
+    visible: true
+    title: "Lan Drop"
+    color: "transparent"
+
+    property var devices: []
+    property string to: ""
+    readonly property var target: devices.find(d => d.id === to) || null
+    property string note: ""
+    property int left: 0
+    property var offers: []
+    readonly property var offer: offers.length ? offers[0] : null
+    property var arrivedPaths: []
+    property string arrivedFrom: ""
+    property real speedAt: 0
+    property real speedFrom: 0
+    property string speed: ""
+    property bool receiving: false
+    property string folderName: ""
+
+    function size(n) { for (const u of ["bytes", "KB", "MB", "GB"]) { if (n < 1000) return (u === "bytes" ? n : n.toFixed(1)) + " " + u; n /= 1000 } return n.toFixed(1) + " TB" }
+    function add(list, at) {
+        if (!list.length) { note = "There is nothing to add there."; return }
+        if (!stage.add(list, at)) { note = "Let this one finish first."; return }
+        note = ""; arrivedPaths = []; stage.forget()
+    }
+    function paste() { const got = link.paste(); got.length ? add(got) : note = "There is nothing to paste yet. Copy something first." }
+    function send() {
+        if (stage.phase !== "hold" || !stage.count) return
+        if (!target) { pair.visible = true; return }
+        note = ""; speed = ""; speedAt = 0; left = 0
+        link.run({ do: "send", to: to, paths: stage.paths() })
+        stage.send()
+    }
+    function moved(done, total) {
+        const now = Date.now()
+        if (!speedAt) { speedAt = now; speedFrom = done }
+        else if (now - speedAt > 400) speed = size((done - speedFrom) / (now - speedAt) * 1000) + "/s"
+        stage.progress = total ? done / total : 1
+    }
+    function decide(yes) {
+        if (!offer) return
+        link.run({ do: "answer", offer: offer.offer, accept: yes })
+        if (yes) { if (stage.phase === "done") stage.clear(); speedAt = 0; speed = ""; receiving = true; stage.forget(); arrivedPaths = [] }
+        offers = offers.slice(1)
+    }
+
+    readonly property string status: {
+        const who = target ? target.name : ""
+        if (note) return note
+        if (receiving) return stage.progress >= 0 ? "Receiving, " + Math.floor(stage.progress * 100) + "%" + (speed ? ", " + speed : "") : "Receiving"
+        if (stage.phase === "flight") {
+            if (stage.answer === "no") return stage.why
+            if (stage.answer === "yes") return "Sending, " + Math.floor(Math.max(0, stage.progress) * 100) + "%" + (speed ? ", " + speed : "")
+            return left ? "Waiting for " + who + ", " + left + " s" : "Reaching " + who
+        }
+        if (stage.phase === "done") return "Everything is on " + who
+        if (arrivedPaths.length) return "Saved in " + folderName
+        return stage.count ? stage.summary : "Drop, paste or add something"
+    }
+
+    Connections {
+        target: link
+        function onOpened(items) { if (items.length) win.add(items); win.show(); win.raise(); win.requestActivate() }
+        function onEvent(e) {
+            switch (e.is) {
+            case "devices":
+                win.devices = e.paired; pair.others = e.others
+                if (!e.paired.some(d => d.id === win.to)) { const near = e.paired.find(d => d.near) || e.paired[0]; win.to = near ? near.id : "" }
+                break
+            case "ready": win.folderName = e.folder.split("/").pop(); break
+            case "trouble": win.note = e.text; break
+            case "waiting": win.left = e.seconds; break
+            case "sending": stage.reply(true); win.moved(e.done, e.total); break
+            case "reconnecting": win.note = "Lost the connection. Trying again."; quiet.restart(); break
+            case "skipped": win.note = "Left out " + e.name + ", which is a link or a special file."; quiet.restart(); break
+            case "sent": stage.reply(true); stage.progress = 1; sentPause.restart(); break
+            case "not_sent": stage.progress = -1; win.left = 0; stage.reply(false, e.text); win.note = e.text; break
+            case "offer":
+                win.offers = win.offers.concat([e])
+                if (!win.active) { link.notify(e.from + " wants to send you something", win.about(e)); win.alert(0) }
+                break
+            case "withdrawn": {
+                const over = win.offers.find(o => o.offer === e.offer)
+                win.offers = win.offers.filter(o => o.offer !== e.offer)
+                if (over) { win.note = over.from + " took it back."; quiet.restart() }
+                break
+            }
+            case "receiving": win.receiving = true; win.moved(e.done, e.total); break
+            case "received":
+                win.receiving = false; stage.progress = -1; win.note = ""
+                win.arrivedPaths = e.places; win.arrivedFrom = e.from
+                stage.arrive(link.lookAt(e.places))
+                if (!win.active) link.notify("Received from " + e.from, e.count === 1 ? "1 item is in your folder." : e.count + " items are in your folder.")
+                break
+            case "interrupted":
+                if (!win.receiving) break
+                win.receiving = false; stage.progress = -1
+                win.note = "The transfer from " + e.from + " stopped. It carries on if they send it again."
+                break
+            case "code": pair.code = e.code; pair.address = e.address || ""; codeEnds.interval = e.seconds * 1000; codeEnds.restart(); break
+            case "code_closed": pair.code = ""; break
+            case "paired":
+                if (pair.code) link.run({ do: "hide_code" })
+                pair.code = ""; pair.visible = false; win.to = e.id; win.note = "Paired with " + e.name + "."; quiet.restart()
+                break
+            case "not_paired": pair.busy = false; pair.problem = e.text; break
+            }
+        }
+    }
+    function about(o) {
+        const what = o.top_level === 1 ? o.names[0] : o.names.slice(0, 3).join(", ") + (o.top_level > 3 ? " and " + (o.top_level - 3) + " more" : "")
+        return what + "\n" + (o.files === 1 ? "1 file" : o.files + " files") + ", " + size(o.bytes)
+    }
+    Timer { id: quiet; interval: 5000; onTriggered: win.note = "" }
+    Timer { id: sentPause; interval: 900; onTriggered: { stage.finish(); stage.progress = -1 } }
+    Timer { id: codeEnds; onTriggered: if (pair.code) link.run({ do: "hide_code" }) }
+    Timer { interval: 1000; repeat: true; running: win.left > 1 && stage.phase === "flight" && stage.answer === ""; onTriggered: win.left-- }
+
+    // The blur has to be asked for once the window is really on screen.
+    Timer { interval: 60; running: true; onTriggered: stage.frosted = link.frost(win) }
+    onVisibilityChanged: if (win.visibility !== Window.Hidden && win.visibility !== Window.Minimized) Qt.callLater(() => stage.frosted = link.frost(win))
+
+    Item {
+        anchors.fill: parent
+        focus: true
+        Keys.onEscapePressed: { menu.visible = false; if (pair.visible) pair.visible = false; else if (stage.phase === "flight") link.run({ do: "cancel" }) }
+        Shortcut { sequences: [StandardKey.Paste]; enabled: !pair.visible; onActivated: win.paste() }
+        Shortcut { sequences: [StandardKey.Open]; onActivated: files.open() }
+
+        Stage {
+            id: stage
+            anchors.fill: parent; anchors.bottomMargin: 70
+            lively: win.active || phase === "flight" || progress >= 0 || calling || drop.containsDrag
+            calling: !!win.offer
+        }
+        DropArea {
+            id: drop
+            anchors.fill: stage
+            onDropped: d => {
+                const got = d.hasUrls ? link.look(d.urls) : []
+                if (got.length) win.add(got, Qt.point(d.x, d.y))
+                else if (d.hasText) win.add(link.note(d.text), Qt.point(d.x, d.y))
+                d.accept(Qt.CopyAction)
+            }
+            Rectangle { anchors.fill: parent; anchors.margins: 8; radius: 10; color: "#105a2fb0"; border.width: 2; border.color: "#b9a2ee"; visible: drop.containsDrag }
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter; y: 34
+            visible: text !== ""; color: "#f6f3fc"; font.pixelSize: 26; font.weight: Font.DemiBold
+            text: drop.containsDrag ? "Let go to drop it in" : win.offer || pair.visible ? "" : stage.phase === "done" ? "It's all on " + (win.target ? win.target.name : "the other device") : win.arrivedPaths.length ? "From " + win.arrivedFrom : !stage.count && stage.phase === "hold" && !win.receiving ? "Drop anything in here" : ""
+            textFormat: Text.PlainText
+        }
+
+        // ---- someone wants to send us something ----
+        Card {
+            visible: !!win.offer
+            anchors.horizontalCenter: parent.horizontalCenter; y: 26; z: 900
+            width: 380; height: asked.implicitHeight + 40
+            Column {
+                id: asked
+                x: 20; y: 20; width: parent.width - 40; spacing: 8
+                Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; color: "#ffffff"; font.pixelSize: 19; font.weight: Font.DemiBold; textFormat: Text.PlainText; text: win.offer ? win.offer.from + " wants to send" : "" }
+                Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WrapAtWordBoundaryOrAnywhere; maximumLineCount: 4; elide: Text.ElideRight; color: "#cfc8dd"; font.pixelSize: 14; lineHeight: 1.2; textFormat: Text.PlainText; text: win.offer ? win.about(win.offer) : "" }
+                Row {
+                    topPadding: 8; spacing: 10; width: parent.width
+                    PushButton { objectName: "decline"; width: (parent.width - 10) / 2; text: "Decline"; onClicked: win.decide(false) }
+                    PushButton { objectName: "accept"; width: (parent.width - 10) / 2; main: true; text: "Accept"; onClicked: win.decide(true) }
+                }
+            }
+        }
+        PairCard { id: pair; objectName: "pair"; visible: false; anchors.centerIn: stage; z: 800; onClosed: visible = false; onVisibleChanged: if (!visible && code) link.run({ do: "hide_code" }) }
+
+        // ---- bottom bar ----
+        Rectangle {
+            id: bar
+            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; height: 70
+            color: stage.frosted ? "#d90b0a0f" : "#fb0b0a0f"
+            Rectangle { width: parent.width; height: 1; color: "#1fffffff" }
+            Row {
+                id: leftSide
+                x: 14; anchors.verticalCenter: parent.verticalCenter; spacing: 8
+                PushButton { text: "Add files"; enabled: stage.phase !== "flight"; onClicked: files.open() }
+                PushButton { text: "Add folder"; enabled: stage.phase !== "flight"; onClicked: folder.open() }
+                PushButton { text: "Paste"; enabled: stage.phase !== "flight"; onClicked: win.paste() }
+            }
+            Text {
+                objectName: "status"
+                anchors.left: leftSide.right; anchors.right: rightSide.left; anchors.margins: 12; anchors.verticalCenter: parent.verticalCenter
+                horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                color: "#d5cee2"; font.pixelSize: 14; text: win.status; textFormat: Text.PlainText
+            }
+            Row {
+                id: rightSide
+                anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; spacing: 8
+                PushButton { visible: win.arrivedPaths.length > 0 && stage.phase === "hold"; text: "Show in folder"; onClicked: link.show(win.arrivedPaths) }
+                PushButton { visible: win.arrivedPaths.length > 0 && stage.phase === "hold"; text: "Clear"; onClicked: { win.arrivedPaths = []; stage.forget() } }
+                PushButton { visible: stage.phase === "flight"; text: "Cancel"; enabled: stage.answer !== "no" && stage.progress < 1; onClicked: link.run({ do: "cancel" }) }
+                PushButton { visible: stage.phase === "done"; main: true; text: "Send more"; onClicked: stage.clear() }
+                PushButton { objectName: "send"; visible: stage.phase === "hold" && !win.arrivedPaths.length; main: true; enabled: !win.target || stage.count > 0 && !win.receiving; width: Math.min(implicitWidth, 230); text: win.target ? "Send to " + win.target.name : "Pair a device"; onClicked: win.target ? win.send() : pair.visible = true }
+                PushButton { visible: stage.phase === "hold" && win.devices.length > 0 && !win.arrivedPaths.length; text: "▾"; Accessible.name: "Choose a device"; onClicked: menu.visible = !menu.visible }
+            }
+        }
+        MouseArea { anchors.fill: parent; visible: menu.visible; z: 690; onPressed: menu.visible = false }
+        Card {
+            id: menu
+            visible: false; z: 700
+            anchors.right: parent.right; anchors.rightMargin: 14; anchors.bottom: bar.top; anchors.bottomMargin: 8
+            width: 290; height: list.implicitHeight + 16
+            Column {
+                id: list
+                x: 8; y: 8; width: parent.width - 16
+                Repeater {
+                    model: win.devices
+                    Rectangle {
+                        required property var modelData
+                        width: list.width; height: 44; radius: 10; color: pick.containsMouse || modelData.id === win.to ? "#1effffff" : "transparent"
+                        Rectangle { x: 12; anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: modelData.near ? "#a98be8" : "#4c4658" }
+                        Text { x: 30; width: parent.width - 110; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: modelData.name; color: "#f4f1fa"; font.pixelSize: 15; textFormat: Text.PlainText }
+                        MouseArea { id: pick; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { win.to = modelData.id; menu.visible = false } }
+                        Text {
+                            id: unpair
+                            property bool sure: false
+                            anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
+                            visible: pick.containsMouse || off.containsMouse; text: sure ? "Really?" : "Unpair"; color: sure ? "#ffb4c0" : "#b7b0c6"; font.pixelSize: 13
+                            MouseArea { id: off; anchors.fill: parent; anchors.margins: -10; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onExited: unpair.sure = false; onClicked: unpair.sure ? link.run({ do: "forget", id: modelData.id }) : unpair.sure = true }
+                        }
+                    }
+                }
+                Rectangle {
+                    width: list.width; height: 44; radius: 10; color: another.containsMouse ? "#1effffff" : "transparent"
+                    Text { x: 30; anchors.verticalCenter: parent.verticalCenter; text: "Pair another device"; color: "#cdbcf7"; font.pixelSize: 15 }
+                    MouseArea { id: another; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { menu.visible = false; pair.visible = true } }
+                }
+            }
+        }
+    }
+    FileDialog { id: files; title: "Add files"; fileMode: FileDialog.OpenFiles; onAccepted: win.add(link.look(selectedFiles)) }
+    FolderDialog { id: folder; title: "Add a folder"; onAccepted: win.add(link.look([selectedFolder])) }
+}

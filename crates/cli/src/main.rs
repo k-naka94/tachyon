@@ -12,8 +12,8 @@ use std::{
 
 use anyhow::{bail, ensure, Context, Result};
 use lan_drop_core::{
-    join_pairing, new_code, printable, send, Decision, Offer, Peer, Progress, Receiver,
-    ReceiverEvents, SendError, SendOptions, Store, DEFAULT_PORT,
+    join_pairing, new_code, printable, send, Decision, Nearby, Offer, Peer, Progress, Receiver,
+    ReceiverEvents, SendError, SendOptions, Sighting, Store, DEFAULT_PORT,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -133,6 +133,10 @@ async fn send_files(
     paths: &[PathBuf],
     addr: Option<SocketAddr>,
 ) -> Result<()> {
+    let addr = match addr {
+        Some(addr) => Some(addr),
+        None => look_for(store, peer).await,
+    };
     let options = SendOptions {
         addr,
         ..SendOptions::default()
@@ -166,6 +170,23 @@ async fn send_files(
         ),
         Err(e) => Err(e.into()),
     }
+}
+
+/// Where the device is right now, if it is announcing itself.
+async fn look_for(store: &Store, peer: &Peer) -> Option<SocketAddr> {
+    let (tell, mut told) = mpsc::unbounded_channel();
+    let id = peer.id;
+    let nearby = Nearby::start(store.identity().id(), "", None, move |seen| {
+        if let Sighting::Found(found) = seen {
+            if found.is(&id) {
+                let _ = tell.send(found.addr);
+            }
+        }
+    })
+    .ok()?;
+    let addr = tokio::time::timeout(Duration::from_millis(1500), told.recv()).await;
+    nearby.stop();
+    addr.ok().flatten()
 }
 
 struct Question {
@@ -235,8 +256,19 @@ async fn receive(store: Arc<Store>, into: PathBuf, pair: bool, yes: bool) -> Res
             .context("is it already running in another window?")?,
     };
 
+    // Without this, other devices can still connect by address.
+    let nearby = Nearby::start(
+        store.identity().id(),
+        &my_name(),
+        Some(DEFAULT_PORT),
+        |_| {},
+    )
+    .ok();
     println!("Ready. Files will go to {}", into.display());
     if pair || store.peers()?.is_empty() {
+        if let Some(nearby) = &nearby {
+            let _ = nearby.set_pairing(true);
+        }
         let code = new_code()?;
         receiver.open_pairing(&code, PAIRING_TIME)?;
         let me = my_address().map_or("THIS-DEVICE'S-ADDRESS".into(), |a| a.to_string());
@@ -289,6 +321,9 @@ async fn receive(store: Arc<Store>, into: PathBuf, pair: bool, yes: bool) -> Res
         _ = receiver.run() => {}
         _ = ask => {}
         _ = tokio::signal::ctrl_c() => println!(),
+    }
+    if let Some(nearby) = &nearby {
+        nearby.stop();
     }
     // The keyboard thread would otherwise keep the program open.
     std::process::exit(0);
