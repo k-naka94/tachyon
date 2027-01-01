@@ -22,7 +22,7 @@ Item {
     property real turn: 0
     property real dim: 1
     signal removed()
-    signal hovered(bool on)
+    property bool focused: false
     signal tapped()
 
     readonly property bool picture: image.status === Image.Ready
@@ -49,7 +49,7 @@ Item {
         model: 4
         Rectangle { required property int index; anchors.fill: parent; anchors.margins: -index * 2; anchors.topMargin: 2; anchors.bottomMargin: -4 - index * 2; radius: 12 + index * 2; color: "#1c000000"; antialiasing: true }
     }
-    Rectangle { anchors.fill: parent; radius: 11; color: "#1f1a30"; border.width: 1; border.color: "#45ffffff"; antialiasing: true }
+    Rectangle { anchors.fill: parent; radius: 11; color: "#1f1a30"; border.width: 1; border.color: tile.focused ? "#b9a2ee" : "#45ffffff"; antialiasing: true }
     Image {
         id: image
         anchors.fill: parent; anchors.margins: 3
@@ -67,13 +67,14 @@ Item {
     Text { visible: tile.group === "text"; anchors.fill: parent; anchors.margins: 12; text: tile.words || tile.name; color: "#f4f1fa"; font.pixelSize: 13; wrapMode: Text.Wrap; elide: Text.ElideRight; textFormat: Text.PlainText }
     Rectangle { x: 11; width: parent.width - 22; y: 0; height: 1; color: "#55ffffff"; antialiasing: true }
 
-    HoverHandler { id: over; cursorShape: tile.p <= 0 || !tile.removable ? Qt.PointingHandCursor : Qt.ArrowCursor; onHoveredChanged: tile.hovered(hovered) }
-    TapHandler { onTapped: tile.tapped() }
+    HoverHandler { id: over; cursorShape: tile.p <= 0 || !tile.removable ? Qt.PointingHandCursor : Qt.ArrowCursor }
+    TapHandler { onTapped: p => { if (!cross.hovered) tile.tapped() } }
     Rectangle {
-        visible: tile.removable && over.hovered && tile.p <= 0
+        visible: tile.removable && tile.focused && tile.p <= 0
         width: 28; height: 28; radius: 14; x: parent.width - 19; y: -9
-        color: cross.containsMouse ? "#4a4258" : "#2b2634"; border.width: 1; border.color: "#4dffffff"
+        color: cross.hovered ? "#4a4258" : "#2b2634"; border.width: 1; border.color: "#4dffffff"
         Text { anchors.centerIn: parent; text: "✕"; color: "#ffffff"; font.pixelSize: 12 }
-        MouseArea { id: cross; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: tile.removed() }
+        HoverHandler { id: cross; margin: 6; cursorShape: Qt.PointingHandCursor }
+        TapHandler { margin: 6; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: tile.removed() }
     }
 }

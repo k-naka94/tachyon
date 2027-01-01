@@ -24,6 +24,7 @@ Window {
     property string speed: ""
     property bool receiving: false
     property string folderName: ""
+    property string sentTo: ""         // shown for a moment after everything arrived
 
     function size(n) { for (const u of ["bytes", "KB", "MB", "GB"]) { if (n < 1000) return (u === "bytes" ? n : n.toFixed(1)) + " " + u; n /= 1000 } return n.toFixed(1) + " TB" }
     function add(list, at) {
@@ -37,7 +38,7 @@ Window {
         if (!target) { pair.visible = true; return }
         note = ""; speed = ""; speedAt = 0; left = 0
         link.run({ do: "send", to: to, paths: stage.paths() })
-        stage.send()
+        stage.send(); sound.play("send")
     }
     function moved(done, total) {
         const now = Date.now()
@@ -48,7 +49,7 @@ Window {
     function decide(yes) {
         if (!offer) return
         link.run({ do: "answer", offer: offer.offer, accept: yes })
-        if (yes) { if (stage.phase === "done") stage.clear(); speedAt = 0; speed = ""; receiving = true; stage.forget(); arrivedPaths = [] }
+        if (yes) { speedAt = 0; speed = ""; receiving = true; stage.forget(); arrivedPaths = [] }
         offers = offers.slice(1)
     }
 
@@ -82,7 +83,6 @@ Window {
             if (stage.answer === "yes") return "Sending, " + Math.floor(Math.max(0, stage.progress) * 100) + "%" + (speed ? ", " + speed : "")
             return left ? "Waiting for " + who + ", " + left + " s" : "Reaching " + who
         }
-        if (stage.phase === "done") return "Everything is on " + who
         if (arrivedPaths.length) return "Saved in " + folderName
         return stage.count ? stage.summary : "Drop, paste or add something"
     }
@@ -103,9 +103,9 @@ Window {
             case "reconnecting": win.note = "Lost the connection. Trying again."; quiet.restart(); break
             case "skipped": win.note = "Left out " + e.name + ", which is a link or a special file."; quiet.restart(); break
             case "sent": stage.reply(true); stage.progress = 1; sentPause.restart(); break
-            case "not_sent": stage.progress = -1; win.left = 0; stage.reply(false, e.text); win.note = e.text; break
+            case "not_sent": if (stage.phase === "flight" && stage.answer !== "no") sound.play("back"); stage.progress = -1; win.left = 0; stage.reply(false, e.text); win.note = e.text; break
             case "offer":
-                win.offers = win.offers.concat([e])
+                win.offers = win.offers.concat([e]); sound.play("offer")
                 if (!win.active) { link.notify(e.from + " wants to send you something", win.about(e)); win.alert(0) }
                 break
             case "withdrawn": {
@@ -118,7 +118,7 @@ Window {
             case "received":
                 win.receiving = false; stage.progress = -1; win.note = ""
                 win.arrivedPaths = e.places; win.arrivedFrom = e.from
-                preview.open = false; stage.arrive(link.lookAt(e.places))
+                preview.open = false; stage.arrive(link.lookAt(e.places)); sound.play("done")
                 if (!win.active) link.notify("Received from " + e.from, e.count === 1 ? "1 item is in your folder." : e.count + " items are in your folder.")
                 break
             case "interrupted":
@@ -140,8 +140,17 @@ Window {
         const what = o.top_level === 1 ? o.names[0] : o.names.slice(0, 3).join(", ") + (o.top_level > 3 ? " and " + (o.top_level - 3) + " more" : "")
         return what + "\n" + (o.files === 1 ? "1 file" : o.files + " files") + ", " + size(o.bytes)
     }
+    // The hum under it all: airy when empty, and heavier with every file in orbit. It rests
+    // while you are in another window, unless something is on its way.
+    readonly property bool audible: win.active && win.visibility !== Window.Minimized || stage.phase === "flight" || receiving
+    readonly property real weight: receiving || stage.phase === "flight" ? 1 : stage.count ? Math.min(1, .5 + stage.count * .05) : 0
+    function hum() { audible && sound.on ? sound.orbit(1 - weight * .6, weight) : sound.orbit(0, 0) }
+    onAudibleChanged: hum()
+    onWeightChanged: hum()
+    Connections { target: sound; function onOnChanged() { win.hum() } }
     Timer { id: quiet; interval: 5000; onTriggered: win.note = "" }
-    Timer { id: sentPause; interval: 900; onTriggered: { stage.finish(); stage.progress = -1 } }
+    Timer { id: sentPause; interval: 900; onTriggered: { win.sentTo = win.target ? win.target.name : "the other device"; stage.finish(); stage.progress = -1; sound.play("done"); sentNote.restart() } }
+    Timer { id: sentNote; interval: 3200; onTriggered: win.sentTo = "" }
     Timer { id: codeEnds; onTriggered: if (pair.code) link.run({ do: "hide_code" }) }
     Timer { interval: 1000; repeat: true; running: win.left > 1 && stage.phase === "flight" && stage.answer === ""; onTriggered: win.left-- }
 
@@ -181,7 +190,7 @@ Window {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter; y: 34
             visible: text !== ""; color: "#f6f3fc"; font.pixelSize: 26; font.weight: Font.DemiBold
-            text: drop.containsDrag ? "Let go to drop it in" : win.offer || pair.visible ? "" : stage.phase === "done" ? "It's all on " + (win.target ? win.target.name : "the other device") : win.arrivedPaths.length ? "From " + win.arrivedFrom : !stage.count && stage.phase === "hold" && !win.receiving ? "Drop anything in here" : ""
+            text: drop.containsDrag ? "Let go to drop it in" : win.offer || pair.visible ? "" : win.sentTo && !stage.count ? "It's all on " + win.sentTo : win.arrivedPaths.length ? "From " + win.arrivedFrom : !stage.count && stage.phase === "hold" && !win.receiving ? "Drop anything in here" : ""
             textFormat: Text.PlainText
         }
 
@@ -215,6 +224,8 @@ Window {
             onLocated: link.show([item.path])
         }
 
+        SoundButton { x: parent.width - width - 16; y: 16; z: 600; visible: !preview.open }
+
         // ---- bottom bar ----
         Rectangle {
             id: bar
@@ -240,7 +251,6 @@ Window {
                 PushButton { visible: win.arrivedPaths.length > 0 && stage.phase === "hold"; text: "Show in folder"; onClicked: link.show(win.arrivedPaths) }
                 PushButton { visible: win.arrivedPaths.length > 0 && stage.phase === "hold"; text: "Clear"; onClicked: { win.arrivedPaths = []; stage.forget() } }
                 PushButton { visible: stage.phase === "flight"; text: "Cancel"; enabled: stage.answer !== "no" && stage.progress < 1; onClicked: link.run({ do: "cancel" }) }
-                PushButton { visible: stage.phase === "done"; main: true; text: "Send more"; onClicked: stage.clear() }
                 PushButton { objectName: "send"; visible: stage.phase === "hold" && !win.arrivedPaths.length; main: true; enabled: !win.target || stage.count > 0 && !win.receiving; width: Math.min(implicitWidth, 230); text: win.target ? "Send to " + win.target.name : "Pair a device"; onClicked: win.target ? win.send() : pair.visible = true }
                 PushButton { visible: stage.phase === "hold" && win.devices.length > 0 && !win.arrivedPaths.length; text: "▾"; Accessible.name: "Choose a device"; onClicked: menu.visible = !menu.visible }
             }

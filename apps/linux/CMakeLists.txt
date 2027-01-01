@@ -14,13 +14,15 @@ add_custom_target(bridge
   COMMAND cargo build --release --locked -p tachyon-bridge --target-dir "${CMAKE_BINARY_DIR}/cargo"
   WORKING_DIRECTORY "${ROOT}" BYPRODUCTS "${BRIDGE}" VERBATIM)
 
-add_executable(tachyon-app main.cpp link.cpp link.h)
+add_executable(tachyon-app main.cpp link.cpp link.h sound.cpp sound.h)
 add_dependencies(tachyon-app bridge)
 target_include_directories(tachyon-app PRIVATE "${ROOT}/crates/bridge")
 target_compile_options(tachyon-app PRIVATE -Wall -Wextra -fstack-protector-strong -D_FORTIFY_SOURCE=2)
 target_link_options(tachyon-app PRIVATE -Wl,-z,relro,-z,now)
 target_link_libraries(tachyon-app PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::Widgets "${BRIDGE}" dl m pthread)
 qt_add_resources(tachyon-app "qml" PREFIX "/" FILES
-  qml/Main.qml qml/Stage.qml qml/Tile.qml qml/Chip.qml qml/PushButton.qml qml/Card.qml qml/PairCard.qml qml/Field.qml qml/Preview.qml icon.png)
+  qml/Main.qml qml/Stage.qml qml/Tile.qml qml/Chip.qml qml/PushButton.qml qml/Card.qml qml/PairCard.qml qml/Field.qml qml/Preview.qml qml/SoundButton.qml icon.png)
+qt_add_resources(tachyon-app "sounds" PREFIX "/sounds" BASE ../sounds FILES
+  ../sounds/orbit-light.wav ../sounds/orbit-heavy.wav ../sounds/send.wav ../sounds/done.wav ../sounds/back.wav ../sounds/offer.wav)
 qt_add_shaders(tachyon-app "shaders" PREFIX "/" GLSL "100 es,120,150" FILES globe.frag)
 install(TARGETS tachyon-app DESTINATION bin)

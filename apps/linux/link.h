@@ -15,6 +15,7 @@ public:
     explicit Link(QObject *parent = nullptr);
     ~Link() override;
     void start();
+    static QString settings();
 
     Q_INVOKABLE void run(const QVariantMap &command);
     /// What to show for each file or folder. Anything that isn't a local file is left out.

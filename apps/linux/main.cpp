@@ -1,4 +1,5 @@
 #include "link.h"
+#include "sound.h"
 
 #include <QApplication>
 #include <QDBusConnection>
@@ -55,9 +56,11 @@ int main(int argc, char *argv[]) {
         bus.registerObject("/app", &link, QDBusConnection::ExportScriptableSlots);
     }
 
+    Sound sound(Link::settings());
     QQmlApplicationEngine engine;
     engine.addImageProvider("files", new FileIcons);
     engine.rootContext()->setContextProperty("link", &link);
+    engine.rootContext()->setContextProperty("sound", &sound);
     engine.load(QUrl("qrc:/qml/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;
     link.start();

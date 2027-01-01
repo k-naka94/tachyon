@@ -29,14 +29,18 @@ Link::Link(QObject *parent) : QObject(parent) {}
 
 Link::~Link() { tachyon_stop(m_core); }
 
+QString Link::settings() {
+    const QString asked = qEnvironmentVariable("TACHYON_SETTINGS");
+    return asked.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/tachyon" : asked;
+}
+
 void Link::start() {
     const auto env = [](const char *name, const QString &otherwise) {
         const QString value = qEnvironmentVariable(name);
         return value.isEmpty() ? otherwise : value;
     };
-    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     QJsonObject o{
-        {"settings", env("TACHYON_SETTINGS", config + "/tachyon")},
+        {"settings", settings()},
         {"folder", env("TACHYON_FOLDER", QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))},
     };
     if (qEnvironmentVariableIsSet("TACHYON_NAME")) o["name"] = qEnvironmentVariable("TACHYON_NAME");

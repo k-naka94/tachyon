@@ -6,7 +6,7 @@ Item {
     property bool frosted: false
     property bool lively: true
     property bool still: false
-    property string phase: "hold"      // hold, flight, done
+    property string phase: "hold"      // hold, flight
     property string answer: ""         // "", yes, no
     property string why: ""
     property real progress: -1
@@ -14,7 +14,8 @@ Item {
     property int count: 0
     property string summary: ""
     property int arrivedCount: 0
-    property string hot: ""
+    property string hot: ""            // the pile that is fanned out
+    property int focused: -1           // the file in it that a click would open
     signal picked(int index, bool mine)
     signal settled()                   // everything flew back, or everything is through
 
@@ -60,6 +61,7 @@ Item {
     }
     function refresh() {
         piles = gather(items, more)
+        focused = -1
         count = piles.reduce((n, g) => n + g.total, 0)
         summary = piles.map(g => g.label).join(", ")
         arrivals = gather(arrived, {})
@@ -72,7 +74,6 @@ Item {
     }
     function add(list, from) {
         if (phase === "flight") return false
-        if (phase === "done") clear()
         const have = {}
         for (const p of paths()) have[p] = true
         let k = 0
@@ -118,15 +119,51 @@ Item {
     }
     function forget() { arrived.clear(); refresh() }
 
+    // ---- pointing ----
+    // Worked out from where the pointer is, not from which card is under it. Cards move as a pile
+    // opens, so asking the cards would make the pile open and close under a pointer that holds still.
+    property real dwell: 0
+    property string next: ""
+    function gap(m) { const n = Math.min(m, 10); return n < 2 ? 0 : Math.min(92, (Math.min(width - 190, 720)) / (n - 1)) }
+    function inside(p, h, halfW, up, down) { return Math.abs(p.x - h.cx) < halfW && p.y > h.cy - up && p.y < h.cy + down }
+    function point(dt) {
+        if (phase !== "hold" || reading || !near.hovered) {
+            dwell = hot ? dwell + dt : 0
+            if (phase !== "hold" || !reading && dwell > .35) { hot = ""; dwell = 0 }
+            if (!hot) focused = -1
+            return
+        }
+        const p = near.point.position, at = piles.findIndex(g => g.key === hot)
+        if (at >= 0) {
+            const g = piles[at], m = g.list.length, open = home(at, piles.length, 0, m, hot), shut = home(at, piles.length, 0, m, "-")
+            const wide = (Math.min(m, 10) - 1) * gap(m) / 2 * open.s + 96
+            if (inside(p, open, wide, 130, 130) || inside(p, shut, 84, 84, 104)) {
+                dwell = 0
+                const j = m < 2 ? 0 : Math.round(clamp((p.x - open.cx) / (gap(m) * open.s) + (Math.min(m, 10) - 1) / 2, 0, Math.min(m, 10) - 1))
+                // Needs a clear move to the next card, so it never flickers between two.
+                const old = g.list.indexOf(focused), c = old < 0 ? 9 : Math.abs((p.x - open.cx) / (Math.max(1, gap(m)) * open.s) + (Math.min(m, 10) - 1) / 2 - old)
+                if (old < 0 || j !== old && c > .6) focused = g.list[j]
+                return
+            }
+            dwell += dt
+            if (dwell < .35) return
+            hot = ""; focused = -1; dwell = 0
+        }
+        const over = piles.findIndex((g, i) => inside(p, home(i, piles.length, 0, g.list.length, "-"), 74, 74, 78))
+        const key = over < 0 ? "" : piles[over].key
+        if (key !== next) { next = key; dwell = 0 }
+        else if (key) { dwell += dt; if (dwell > .09) { hot = key; focused = piles[over].list[0]; dwell = 0; next = "" } }
+    }
+
     // ---- poses ----
     function home(gi, gn, j, m, key) {
         const R = Math.min((gn === 1 ? 300 : 346) * unit, width / 2 - 84), flat = Math.min(.5, (cy - 78) / R)
         const a = 2 * Math.PI * gi / gn + spin, z = Math.sin(a), fan = hot === key && m > 1
         const s = ((gn > 6 ? .72 : .9) + .13 * z) * mix(.8, 1, clamp((unit - .62) / .38))
         let x = 0, y = 0, r = 0
-        if (fan) { const n = Math.min(m, 10), c = Math.min(j, 9) - (n - 1) / 2; x = c * Math.min(74, 430 / n); y = c * c * 2.4 - 16; r = c * Math.min(5, 24 / n) }
+        if (fan) { const n = Math.min(m, 10), c = Math.min(j, 9) - (n - 1) / 2; x = c * gap(m); y = c * c * 2 - 16; r = c * Math.min(4, 20 / n) }
         else if (j) { const q = Math.min(j, 5), d = j % 2 ? 1 : -1; x = d * (5 + q * 4.5); y = -q * 2.5; r = d * (2.5 + q * 2.6) }
-        const lim = fan ? Math.min(width / 2 - 80, Math.min(m, 10) * 37 + 40) : 0
+        const lim = fan ? Math.min(width / 2 - 80, (Math.min(m, 10) - 1) * gap(m) / 2 + 20) : 0
         const px = clamp(cx + Math.cos(a) * R, 72 + lim, width - 72 - lim), py = clamp(cy + z * R * flat - 18 + Math.sin(t * .8 + gi * 2) * 4, 72, height - 96)
         return { cx: px, cy: py, x: px + x * s, y: py + y * s, r: r + Math.cos(a) * (fan ? 0 : 4), s: fan ? s * 1.04 : s, z: (fan ? 600 : 200) + z * 90 - j, o: 1 }
     }
@@ -148,10 +185,11 @@ Item {
 
     function step(dt) {
         t += dt
+        point(dt)
         // Piles drift on their own, and hold still while the pointer is near so they are easy to click.
         drift += ((near.hovered || hot || reading ? 0 : 1) - drift) * (1 - Math.exp(-dt * 6))
         if (!still) spin += dt * .11 * drift
-        const goal = phase === "hold" ? 0 : phase === "done" ? 1 : answer === "no" ? 0 : 1
+        const goal = phase === "hold" ? 0 : answer === "no" ? 0 : 1
         let home_ = 0, gone = 0, n = 0
         piles.forEach((g, gi) => {
             g.list.forEach((i, j) => {
@@ -166,6 +204,7 @@ Item {
                 if (m.p <= 0) home_++; else if (m.p >= 1) gone++
                 m.shown = j < (hot === g.key ? 10 : 7) || (m.p > 0 && m.p < 1 && j < 40)
                 const h = home(gi, piles.length, j, g.list.length, g.key)
+                if (i === focused && hot === g.key) { h.z += 80; if (g.list.length > 1) { h.y -= 14; h.s *= 1.14; h.r *= .3 } }
                 const q = m.p <= 0 ? h : m.p >= 1 ? { x: cx, y: cy, s: .06, r: 0, z: 200, o: 0 } : answer === "no" ? spit(h, 1 - m.p, k) : into(h, m.p)
                 if (m.late > 0) m.late -= dt
                 else m.put(q, still ? 1 : 1 - Math.exp(-dt * (m.p > 0 ? 26 : 9)))
@@ -200,7 +239,7 @@ Item {
         }
         if (phase === "flight" && answer === "no" && home_ === n) { phase = "hold"; answer = ""; settled() }
     }
-    function finish() { phase = "done"; settled() }
+    function finish() { clear(); settled() }
 
     FrameAnimation {
         running: stage.visible && stage.lively
@@ -267,12 +306,11 @@ Item {
             required property var model
             path: model.path; name: model.name; group: model.group; ext: model.ext; thumb: model.thumb; words: model.words
             removable: stage.phase === "hold"
-            onHovered: on => { if (stage.phase !== "hold") return; if (on) { cool.stop(); stage.hot = group } else cool.restart() }
-            onTapped: if (stage.phase === "hold") stage.picked(index, true)
+            focused: stage.focused === index
+            onTapped: if (stage.phase === "hold") stage.picked(stage.focused >= 0 ? stage.focused : index, true)
             onRemoved: { const at = index; Qt.callLater(() => { items.remove(at); stage.refresh() }) }
         }
     }
-    Timer { id: cool; interval: 220; onTriggered: stage.hot = "" }
     Repeater { id: chips; model: stage.piles; Chip { required property var modelData; text: modelData.label; opacity: 0 } }
     Repeater {
         id: landed
