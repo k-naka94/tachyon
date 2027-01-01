@@ -169,11 +169,36 @@ func run() async throws {
     b.model.stop()
     await wait("leaving in the middle brings everything back", both) { b.model.stage.phase == .hold && b.model.stage.count == 1 && !b.model.busy }
 
+    await dropped(root)
+
     // Settings that can't be used must fail softly.
     let bad = Model()
     try Data().write(to: root.appendingPathComponent("blocked"))
     bad.start(settings: root.appendingPathComponent("blocked/settings"), folder: root, name: "Bad")
     await wait("a failed start says why", both) { bad.core == nil && !bad.note.isEmpty }
+}
+
+/// A connection that drops is said and heard once, and the sound follows the transfer.
+@MainActor
+func dropped(_ root: URL) async {
+    func tell(_ m: Model, _ json: String) { m.heard(try! JSONDecoder().decode(Event.self, from: Data(json.utf8))) }
+    let m = Model()
+    var heard: [Clip] = [], pulls: [Double] = []
+    m.play = { heard.append($0) }
+    m.pull = { level, _ in pulls.append(level) }
+    tell(m, #"{"is":"receiving","from":"Mac","done":40,"total":100,"speed":2000000,"pull":0.5,"rise":0.1}"#)
+    check(m.status == "Receiving, 40%, 2.0 MB/s" && pulls == [0.5] && m.weight == 1, "it shows the speed: \(m.status)")
+    tell(m, #"{"is":"stalled","from":null}"#)
+    check(m.lost.isEmpty, "the other direction is not this one's business")
+    tell(m, #"{"is":"stalled","from":"Mac"}"#)
+    tell(m, #"{"is":"interrupted","from":"Mac","text":"gone"}"#)
+    check(m.lost == "Mac" && m.stage.lost && heard == [.back] && pulls.last == 0 && m.weight == 0, "said and heard once")
+    check(m.title == "Lost the connection to Mac" && m.status.hasPrefix("Nothing is lost") && m.receiving, "and plain to see")
+    for _ in 0..<90 { m.stage.step(1.0 / 60) }
+    check(m.stage.lit < 0.6, "the globe dims")
+    tell(m, #"{"is":"receiving","from":"Mac","done":41,"total":100}"#)
+    for _ in 0..<90 { m.stage.step(1.0 / 60) }
+    check(m.lost.isEmpty && m.status.hasPrefix("Back on") && m.stage.lit > 0.95 && heard == [.back], "and it comes back")
 }
 
 Task { @MainActor in

@@ -57,6 +57,7 @@ final class Desk {
         #endif
         model.look = { [files] in files.look($0) }
         model.play = { [sound] in sound.play($0) }
+        model.pull = { [sound] in sound.pull($0, rise: $1) }
         model.release = { [weak self] in self?.tidy() }
         model.publish = { [nearby] in nearby.announce($0) }
         model.notify = { [weak self] title, text in self?.notify(title, text) }

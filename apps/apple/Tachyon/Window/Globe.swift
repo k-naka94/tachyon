@@ -114,6 +114,7 @@ final class Painter: NSObject, MTKViewDelegate {
         look.radius = Float(stage.radius)
         look.ratio = Float(ratio)
         look.progress = Float(stage.progress)
+        look.lit = Float(stage.lit)
         look.size = SIMD2(Float(size.width), Float(size.height))
         look.center = SIMD2(Float(stage.cx), Float(stage.cy))
         look.tint.w = glass ? 0.80 : 1

@@ -62,6 +62,8 @@ final class Stage {
     @ObservationIgnored var width = 960.0
     @ObservationIgnored var height = 640.0
     @ObservationIgnored var progress = -1.0
+    @ObservationIgnored var lost = false          // the connection dropped; the globe dims and breathes
+    @ObservationIgnored private(set) var lit = 1.0
     @ObservationIgnored var calling = false
     @ObservationIgnored var reading = false
     @ObservationIgnored var touch = false         // fingers leave no pointer behind
@@ -386,7 +388,8 @@ final class Stage {
             arrivals[g].tag.pose = Pose(x: b.x, y: b.y + 72 * b.size + 6, depth: 560, opacity: Self.clamp(arrivals[g].tag.pose.opacity + (down ? dt * 5 : -1)))
         }
 
-        let busy = phase == .flight && gone < n || calling || progress >= 0 && progress < 1
+        let busy = !lost && (phase == .flight && gone < n || calling || progress >= 0 && progress < 1)
+        lit += ((lost ? 0.34 + 0.12 * sin(time * 2.6) : 1) - lit) * (calm ? 1 : 1 - exp(-dt * 5))
         flow += ((busy ? 1 : phase == .flight ? 0.25 : 0) - flow) * (calm ? 1 : 1 - exp(-dt * 3))
         for i in lights.indices {
             let far = (26 + Double(i % 4) * 11) * unit, a = time * (1.5 - Double(i % 4) * 0.22) + Double(i) * 2.4

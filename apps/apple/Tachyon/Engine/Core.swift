@@ -19,6 +19,7 @@ struct Event: Decodable, Sendable {
     var id = "", name = "", from = "", text = "", folder = "", code = "", address = "", why = ""
     var seconds = 0, count = 0, files = 0, topLevel = 0, port = 0
     var offer: UInt64 = 0, done: UInt64 = 0, total: UInt64 = 0, bytes: UInt64 = 0
+    var speed: UInt64 = 0, pull = 0.0, rise = 0.0
     var names: [String] = [], places: [String] = []
     var paired: [Device] = [], others: [Stranger] = []
     var service = "", instance = "", record: [String: String] = [:]
@@ -26,7 +27,7 @@ struct Event: Decodable, Sendable {
     private enum Key: String, CodingKey {
         case kind = "is", topLevel = "top_level"
         case id, name, from, text, folder, code, address, why, seconds, count, files, port
-        case offer, done, total, bytes, names, places, paired, others, service, instance
+        case offer, done, total, bytes, names, places, paired, others, service, instance, speed, pull, rise
     }
 
     init(from decoder: Decoder) throws {
@@ -38,6 +39,7 @@ struct Event: Decodable, Sendable {
         read(.files, &files); read(.topLevel, &topLevel); read(.port, &port); read(.offer, &offer); read(.done, &done)
         read(.total, &total); read(.bytes, &bytes); read(.names, &names); read(.places, &places); read(.paired, &paired)
         read(.others, &others); read(.service, &service); read(.instance, &instance); read(.text, &record)
+        read(.speed, &speed); read(.pull, &pull); read(.rise, &rise)
     }
 }
 

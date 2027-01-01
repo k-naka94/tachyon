@@ -29,6 +29,8 @@ final class Model {
     private(set) var percent = -1
     private(set) var speed = ""
     private(set) var sentTo = ""
+    /// Who we lost touch with in the middle of a transfer.
+    private(set) var lost = ""
     private(set) var shown: Shown?
     /// Where the preview grows out of.
     private(set) var shownFrom = CGPoint.zero
@@ -42,6 +44,8 @@ final class Model {
     @ObservationIgnored var folderName = ""
     @ObservationIgnored var look: ([String]) -> [Item] = { _ in [] }
     @ObservationIgnored var play: (Clip) -> Void = { _ in }
+    /// The sound that builds up during a longer transfer: how loud, and how far it has risen.
+    @ObservationIgnored var pull: (_ level: Double, _ rise: Double) -> Void = { _, _ in }
     @ObservationIgnored var notify: (_ title: String, _ text: String) -> Void = { _, _ in }
     /// Publishes what the core wants announced on the network.
     @ObservationIgnored var publish: (Event) -> Void = { _ in }
@@ -51,7 +55,7 @@ final class Model {
     @ObservationIgnored private(set) var core: Core?
     @ObservationIgnored private var run = 0
     @ObservationIgnored private var waits: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var speedFrom: (at: Date, done: UInt64)?
+    @ObservationIgnored private var lostAt = Date.distantPast
 
     var target: Device? { devices.first { $0.id == to } }
     var offer: Event? { offers.first }
@@ -59,7 +63,7 @@ final class Model {
     var busy: Bool { stage.phase == .flight || receiving || offer != nil }
     var canSend: Bool { target != nil && stage.count > 0 && !receiving && stage.phase == .hold }
     /// How heavy the hum sounds: 0 for an empty orbit, 1 for a full one.
-    var weight: Double { receiving || stage.phase == .flight ? 1 : stage.count > 0 ? min(1, 0.5 + Double(stage.count) * 0.05) : 0 }
+    var weight: Double { !lost.isEmpty ? 0 : receiving || stage.phase == .flight ? 1 : stage.count > 0 ? min(1, 0.5 + Double(stage.count) * 0.05) : 0 }
 
     // MARK: the core
 
@@ -84,6 +88,8 @@ final class Model {
             stage.reply(false)
             say("That stopped when you left Tachyon. Send it again to carry on.", briefly: false)
         } else if receiving { say("That stopped when you left Tachyon. It carries on if they send it again.", briefly: false) }
+        found()
+        pull(0, 0)
         receiving = false
         stage.progress = -1
         left = 0
@@ -125,6 +131,7 @@ final class Model {
         guard core?.run(["do": "send", "to": target.id, "paths": stage.paths]) == true else { return say("Tachyon isn't ready yet. Try again in a moment.") }
         say("")
         left = 0
+        found()
         resetSpeed()
         shown = nil
         stage.send()
@@ -136,7 +143,7 @@ final class Model {
     func decide(_ yes: Bool) {
         guard let offer else { return }
         core?.run(["do": "answer", "offer": offer.offer, "accept": yes])
-        if yes { resetSpeed(); receiving = true; putAway() }
+        if yes { found(); resetSpeed(); receiving = true; putAway() }
         offers.removeFirst()
         stage.calling = !offers.isEmpty
     }
@@ -220,12 +227,13 @@ final class Model {
 
     var status: String {
         let pace = "\(max(0, percent))%" + (speed.isEmpty ? "" : ", \(speed)")
+        if !lost.isEmpty { return receiving ? "Nothing is lost. It carries on when \(lost) is back." : "Nothing is lost. Trying to reach \(lost) again." }
         if !note.isEmpty { return note }
         if receiving { return percent >= 0 ? "Receiving, \(pace)" : "Receiving" }
         if stage.phase == .flight {
             switch stage.answer {
             case .no: return "Everything is back."
-            case .yes: return "Sending, \(pace)"
+            case .yes: return stage.progress >= 1 ? "Finishing up on \(target?.name ?? "")" : "Sending, \(pace)"
             case .none: return left > 0 ? "Waiting for \(target?.name ?? ""), \(left) s" : "Reaching \(target?.name ?? "")"
             }
         }
@@ -235,22 +243,40 @@ final class Model {
 
     var title: String {
         if offer != nil || pairing { return "" }
+        if !lost.isEmpty { return "Lost the connection to \(lost)" }
         if !sentTo.isEmpty, stage.count == 0 { return "It's all on \(sentTo)" }
         if !arrived.isEmpty { return "From \(arrivedFrom)" }
         return stage.count == 0 && stage.phase == .hold && !receiving ? "Drop anything in here" : ""
     }
 
-    private func resetSpeed() { speed = ""; speedFrom = nil; percent = -1 }
+    private func resetSpeed() { speed = ""; percent = -1 }
 
-    private func moved(_ done: UInt64, _ total: UInt64) {
-        let now = Date()
-        if let from = speedFrom {
-            let past = now.timeIntervalSince(from.at)
-            if past > 0.4, done >= from.done { speed = Self.size(UInt64(Double(done - from.done) / past)) + "/s" }
-        } else { speedFrom = (now, done) }
-        stage.progress = total > 0 ? Double(done) / Double(total) : 1
+    private func moved(_ e: Event) {
+        if !lost.isEmpty { found(); say("Back on. Carrying on from where it stopped.") }
+        speed = e.speed > 0 ? Self.size(e.speed) + "/s" : ""
+        pull(e.pull, e.rise)
+        stage.progress = e.total > 0 ? Double(e.done) / Double(e.total) : 1
         let whole = Int(stage.progress * 100)
         if whole != percent { percent = whole }
+    }
+
+    /// A dropped connection: said at once, heard once, and plain to see until it is over.
+    private func dropped(_ who: String) {
+        guard lost.isEmpty else { return }
+        lost = who
+        lostAt = Date()
+        stage.lost = true
+        speed = ""
+        say("")
+        pull(0, 0)
+        play(.back)
+        notify("Lost the connection to \(who)", "It carries on by itself when the connection is back.")
+    }
+
+    private func found() {
+        lost = ""
+        stage.lost = false
+        waits["gaveUp"]?.cancel()
     }
 
     private func count() {
@@ -275,10 +301,13 @@ final class Model {
         case "sending":
             guard stage.phase == .flight else { break }
             stage.reply(true)
-            moved(e.done, e.total)
-        case "reconnecting": say("Lost the connection. Trying again.")
+            moved(e)
+        case "reconnecting": if stage.phase == .flight { dropped(target?.name ?? "the other device") }
+        case "stalled":
+            if !e.from.isEmpty { if receiving { dropped(e.from) } } else if stage.phase == .flight { dropped(target?.name ?? "the other device") }
         case "skipped": say("Left out \(e.name), which is a link or a special file.")
         case "sent":
+            found()
             stage.reply(true)
             stage.progress = 1
             let name = target?.name ?? "the other device"
@@ -287,12 +316,17 @@ final class Model {
                 self.sentTo = name
                 self.stage.clear()
                 self.resetSpeed()
+                self.pull(0, 0)
                 self.release()
                 self.play(.done)
                 self.after(3.2, "sentTo") { [weak self] in self?.sentTo = "" }
             }
         case "not_sent":
-            if stage.phase == .flight, stage.answer != .no { play(.back) }
+            // Heard already if the connection was lost only a moment ago.
+            let heard = !lost.isEmpty && Date().timeIntervalSince(lostAt) < 2.5
+            if stage.phase == .flight, stage.answer != .no, !heard { play(.back) }
+            found()
+            pull(0, 0)
             stage.progress = -1
             left = 0
             stage.reply(false)
@@ -307,8 +341,10 @@ final class Model {
             offers.removeAll { $0.offer == e.offer }
             stage.calling = !offers.isEmpty
             say("\(over.from) took it back.")
-        case "receiving": receiving = true; moved(e.done, e.total)
+        case "receiving": receiving = true; moved(e)
         case "received":
+            found()
+            pull(0, 0)
             receiving = false
             stage.progress = -1
             resetSpeed()
@@ -321,9 +357,15 @@ final class Model {
             notify("Received from \(e.from)", e.count == 1 ? "1 item is saved." : "\(e.count) items are saved.")
         case "interrupted":
             guard receiving else { break }
-            receiving = false
-            stage.progress = -1
-            say("The transfer from \(e.from) stopped. It carries on if they send it again.", briefly: false)
+            // The sender usually comes back by itself, so wait a little before putting it away.
+            dropped(e.from)
+            after(15, "gaveUp") { [weak self] in
+                guard let self else { return }
+                self.found()
+                self.receiving = false
+                self.stage.progress = -1
+                self.say("The transfer from \(e.from) stopped. It carries on if they send it again.", briefly: false)
+            }
         case "code": code = e.code; address = e.address; after(Double(e.seconds), "code") { [weak self] in self?.endPairing() }
         case "code_closed": code = ""
         case "paired":
