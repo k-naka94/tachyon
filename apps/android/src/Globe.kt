@@ -19,6 +19,8 @@ class Globe(context: Context) : GLSurfaceView(context) {
     private var detail = 1f
     private var broad = 0
     private var high = 0
+    /** When the next picture may be drawn. Very slow chips get breaks, so buttons and typing stay quick. */
+    @Volatile private var next = 0L
 
     init {
         setEGLContextClientVersion(3)
@@ -39,7 +41,9 @@ class Globe(context: Context) : GLSurfaceView(context) {
 
     private fun fit() { if (broad > 0 && high > 0) holder.setFixedSize((broad * detail).toInt().coerceAtLeast(1), (high * detail).toInt().coerceAtLeast(1)) }
 
-    private fun soften() { if (detail > 0.4f) { detail = maxOf(0.4f, detail * 0.8f); fit() } }
+    private fun soften(to: Float) { if (to < detail) { detail = to; fit() } }
+
+    fun draw(new: Look) { look = new; if (SystemClock.elapsedRealtimeNanos() >= next) requestRender() }
 
     private inner class Painter : Renderer {
         private var program = 0
@@ -47,6 +51,7 @@ class Globe(context: Context) : GLSurfaceView(context) {
         private var wide = 1
         private var tall = 1
         private var slow = 0
+        private var slowest = 0
 
         private fun shader(kind: Int, text: String): Int {
             val made = GLES30.glCreateShader(kind)
@@ -84,8 +89,11 @@ class Globe(context: Context) : GLSurfaceView(context) {
             GLES30.glUniform4f(spot("purple"), 90 / 255f, 47 / 255f, 176 / 255f, 1f)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
             GLES30.glFinish()
-            slow = if (SystemClock.elapsedRealtimeNanos() - began > 13_000_000) slow + 1 else maxOf(0, slow - 1)
-            if (slow > 30) { slow = 0; post(::soften) }
+            val now = SystemClock.elapsedRealtimeNanos()
+            val took = now - began
+            slow = if (took > 13_000_000) slow + 1 else maxOf(0, slow - 1)
+            if (slow > 30) { slow = 0; post { soften(maxOf(0.4f, detail * 0.8f)) } }
+            if (took > 50_000_000) { next = now + 3 * took; slowest++; if (slowest > 3) post { soften(0.2f) } } else slowest = 0
         }
     }
 }

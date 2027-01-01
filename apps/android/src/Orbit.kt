@@ -55,8 +55,7 @@ class Orbit(context: Context, private val model: Model, private val files: Files
         if (odd && stage.resting && last != 0L) return
         stage.step(if (last == 0L) 1.0 / 60 else ((now - last) / 1e9).coerceIn(0.001, 0.05))
         last = now
-        globe.look = Globe.Look(stage.time.toFloat(), stage.flow.toFloat(), stage.lit.toFloat(), stage.radius.toFloat(), stage.progress.toFloat(), stage.cx.toFloat(), stage.cy.toFloat())
-        globe.requestRender()
+        globe.draw(Globe.Look(stage.time.toFloat(), stage.flow.toFloat(), stage.lit.toFloat(), stage.radius.toFloat(), stage.progress.toFloat(), stage.cx.toFloat(), stage.cy.toFloat()))
         invalidate()
     }
 
