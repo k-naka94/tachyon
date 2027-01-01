@@ -39,3 +39,18 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: mac, path: shots, if-no-files-found: ignore, retention-days: 14 }
+  keep:
+    # Puts the result in an unpublished draft release, which only the repository's owner can see.
+    needs: dmg
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: mac, path: shots }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view builds >/dev/null 2>&1 || gh release create builds --draft --title "Builds to test" --notes "Not released. The newest build of each download."
+          gh release upload builds shots/* --clobber
