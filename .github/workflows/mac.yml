@@ -1,0 +1,41 @@
+# Builds the Mac download. Started by hand, or by changes to what goes into it, because Mac time
+# is the expensive kind.
+name: Mac
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [apps/apple/**, apps/sounds/**, crates/**, Cargo.lock, dmg.sh, .github/workflows/mac.yml]
+permissions:
+  contents: read
+concurrency:
+  group: mac
+  cancel-in-progress: true
+jobs:
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Tests of the app's own logic
+        run: sh apps/apple/Tests/run.sh
+      - name: Build Tachyon.dmg
+        run: sh dmg.sh
+      - name: Open it
+        run: |
+          mkdir -p shots
+          dmg=$(find . -name Tachyon.dmg -not -path './target/*' | head -1)
+          hdiutil attach -nobrowse -mountpoint /tmp/tachyon "$dmg"
+          ditto /tmp/tachyon/Tachyon.app /tmp/Tachyon.app
+          hdiutil detach /tmp/tachyon
+          codesign -dv --verbose=2 /tmp/Tachyon.app 2>&1 | head -20
+          open /tmp/Tachyon.app
+          sleep 12
+          pgrep -x Tachyon
+          screencapture -x shots/mac.png || true
+          cp "$dmg" shots/Tachyon.dmg
+          shasum -a 256 shots/Tachyon.dmg
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: mac, path: shots, if-no-files-found: ignore, retention-days: 14 }
