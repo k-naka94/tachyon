@@ -120,25 +120,32 @@ for _ in range(20):
 if len(ids) != len(pictures): raise SystemExit("the phone's photo library doesn't list the pictures: " + listed)
 # Two are shared from another app. Android lends what a share carries when an app starts it, but the
 # command line only lends the intent's own address, so that is given too.
+trouble = []
+def words(): return [v.get("text") or v.get("content-desc") for v in views() if v.get("text") or v.get("content-desc")]
 for n in ids[:2]:
     photo = f"content://media/external/images/media/{n}"
-    shell(f"am start -W -a android.intent.action.SEND -d {photo} -t image/png --grant-read-uri-permission -n {APP}/.Main --eu android.intent.extra.STREAM {photo}"); time.sleep(2)
-find("2 photos.*"); ok("takes shared photos")
+    print(shell(f"am start -W -a android.intent.action.SEND -d {photo} -t image/png --grant-read-uri-permission -n {APP}/.Main --eu android.intent.extra.STREAM {photo} 2>&1", check=False))
+    print("just after:", words(), flush=True); time.sleep(4)
+if "2 photos" in words(): ok("takes shared photos")
+else:
+    trouble.append("shared photos")
+    print("\n".join(l[:300] for l in shell("logcat -d -t 4000", check=False).split("\n") if re.search(r"MediaProvider|UriGrants|Permission Denial|SecurityException|FileNotFound|ActivityTaskManager: START", l))[-6000:], flush=True)
 # One is picked with the button, as most people would.
-tap(r"\+"); tap("Photos and videos"); time.sleep(3); shot("picker"); tap(r"Photo taken.*|Photo,.*|Photo"); time.sleep(1); tap(r"Add.*|Done", 60)
-find("3 photos.*"); ok("takes photos from the phone's picker")
+tap(r"\+"); tap("Photos and videos"); time.sleep(4); shot("picker"); print("picker:", words(), flush=True)
+tap(r"Photo taken.*|Photo,.*|Photo", 40); time.sleep(1); print("picked:", words(), flush=True); tap(r"Add.*|Done", 40)
+find("1 photo" if trouble else "3 photos", 40); ok("takes photos from the phone's picker")
 time.sleep(3); shot("orbit")
 size = list(map(int, re.findall(r"\d+", shell("wm size"))[:2]))
 print("on screen:", [v["text"] for v in views() if v.get("text")])
 tap(r"Send to .*"); time.sleep(0.9); shot("sending")
 for _ in range(240):
-    if (inbox / "Note.txt").exists() and len(list(inbox.iterdir())) > 3: break
+    if (inbox / "Note.txt").exists() and len(list(inbox.iterdir())) > 3 - 2 * len(trouble): break
     time.sleep(0.5)
 if (inbox / "Note.txt").read_text() != "See you at eight": raise SystemExit("the note is wrong")
 # The picker gives photos names of its own, so the contents are what counts.
 known = {digest(x.read_bytes()) for x in pictures}
 got = [x for x in inbox.iterdir() if digest(x.read_bytes()) in known]
-if len(got) != 3 or len(list(inbox.iterdir())) != 4: raise SystemExit(f"the photos didn't arrive unchanged: {sorted((y.name, y.stat().st_size) for y in inbox.iterdir())}")
+if len(got) != 3 - 2 * len(trouble) or len(list(inbox.iterdir())) != len(got) + 1: raise SystemExit(f"the photos didn't arrive unchanged: {sorted((y.name, y.stat().st_size) for y in inbox.iterdir())}")
 ok(f"sends, {len(list(inbox.iterdir()))} things arrived: {sorted(x.name for x in inbox.iterdir())}")
 find("Ready when you are"); ok("is ready again by itself")
 
@@ -180,3 +187,4 @@ crash = [l for l in shell("logcat -d").split("\n") if "FATAL EXCEPTION" in l or 
 (shots / "android-log.txt").write_text(shell("logcat -d -t 3000"))
 if crash: raise SystemExit("\n".join(crash))
 ok("no crashes")
+if trouble: raise SystemExit(f"everything else works, but not: {trouble}")
