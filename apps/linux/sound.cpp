@@ -6,13 +6,15 @@
 #include <QLibrary>
 #include <QSettings>
 #include <QtEndian>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 
 namespace {
 constexpr int Rate = 48000, Frames = 480;
-constexpr const char *Loops[2] = {"orbit-light", "orbit-heavy"};
-constexpr float LoopLevel[2] = {.17f, .20f}, ClipLevel = .62f;
+constexpr int LoopCount = 3;
+constexpr const char *Loops[LoopCount] = {"orbit-light", "orbit-heavy", "pull"};
+constexpr float LoopLevel[LoopCount] = {.17f, .20f, .20f}, ClipLevel = .62f;
 
 // The few parts of PulseAudio's simple interface that are needed.
 struct Spec { int format; quint32 rate; quint8 channels; };
@@ -33,7 +35,7 @@ struct Pulse {
 
 Sound::Sound(const QString &settings, QObject *parent) : QObject(parent), m_file(settings + "/window.ini") {
     if (QFile::exists(m_file)) m_on = QSettings(m_file, QSettings::IniFormat).value("sound", true).toBool();
-    for (const char *name : {"orbit-light", "orbit-heavy", "send", "done", "back", "offer"}) m_clips[name] = load(name);
+    for (const char *name : {"orbit-light", "orbit-heavy", "pull", "send", "done", "back", "offer"}) m_clips[name] = load(name);
     m_thread = std::thread([this] { work(); });
 }
 
@@ -47,7 +49,7 @@ void Sound::setOn(bool on) {
     if (on == m_on) return;
     m_on = on;
     if (QFileInfo(m_file).dir().exists()) QSettings(m_file, QSettings::IniFormat).setValue("sound", on);
-    if (!on) { const std::lock_guard hold(m_lock); m_voices.clear(); m_want[0] = m_want[1] = 0; }
+    if (!on) { const std::lock_guard hold(m_lock); m_voices.clear(); m_want[0] = m_want[1] = m_want[2] = 0; }
     emit onChanged();
 }
 
@@ -60,6 +62,11 @@ void Sound::play(const QString &name) {
 
 void Sound::orbit(qreal light, qreal heavy) {
     { const std::lock_guard hold(m_lock); m_want[0] = m_on ? float(light) : 0; m_want[1] = m_on ? float(heavy) : 0; }
+    m_wake.notify_all();
+}
+
+void Sound::pull(qreal level, qreal rise) {
+    { const std::lock_guard hold(m_lock); m_want[2] = m_on ? float(level) : 0; if (level > 0) m_rise = float(rise); }
     m_wake.notify_all();
 }
 
@@ -87,18 +94,19 @@ void Sound::work() {
     const Pulse pulse;
     if (!pulse.ready()) return;
     void *stream = nullptr;
-    const Clip *loops[2] = {&m_clips[Loops[0]], &m_clips[Loops[1]]};
-    size_t at[2] = {0, 0};
-    float level[2] = {0, 0}, block[Frames * 2];
+    const Clip *loops[LoopCount];
+    for (int k = 0; k < LoopCount; ++k) loops[k] = &m_clips[Loops[k]];
+    double at[LoopCount] = {};         // in frames, as the build-up plays slower at first
+    float level[LoopCount] = {}, rise = 0, block[Frames * 2];
     int quiet = 0;
     const float glide = 1 - std::exp(-1.f / (Rate * .55f));
     for (;;) {
         std::vector<Voice> voices;
-        float want[2];
+        float want[LoopCount], risen;
         {
             std::unique_lock hold(m_lock);
             // After a second of silence the stream closes, so an idle app costs nothing.
-            if (idle() && ++quiet > 100 && level[0] < 1e-4f && level[1] < 1e-4f) {
+            if (idle() && ++quiet > 100 && level[0] < 1e-4f && level[1] < 1e-4f && level[2] < 1e-4f) {
                 if (stream) { pulse.close(stream); stream = nullptr; }
                 m_wake.wait(hold, [this] { return m_quit || !idle(); });
             }
@@ -107,16 +115,21 @@ void Sound::work() {
             voices = m_voices;
             for (size_t i = m_voices.size(); i-- > 0;)
                 if ((m_voices[i].at += Frames * 2) >= m_voices[i].clip->size()) m_voices.erase(m_voices.begin() + long(i));
-            want[0] = m_want[0]; want[1] = m_want[1];
+            std::copy_n(m_want, LoopCount, want); risen = m_rise;
         }
         for (int i = 0; i < Frames * 2; i += 2) {
             float side[2] = {0, 0};
-            for (int k = 0; k < 2; ++k) {
+            if (level[2] < 1e-4f) rise = risen;    // silent, so it can start from the right note
+            rise += (risen - rise) * glide;
+            for (int k = 0; k < LoopCount; ++k) {
                 level[k] += (want[k] - level[k]) * glide;
                 if (level[k] < 1e-5f || loops[k]->empty()) continue;
-                side[0] += (*loops[k])[at[k]] * level[k] * LoopLevel[k];
-                side[1] += (*loops[k])[at[k] + 1] * level[k] * LoopLevel[k];
-                if ((at[k] += 2) >= loops[k]->size()) at[k] = 0;
+                const Clip &loop = *loops[k];
+                const size_t frames = loop.size() / 2, a = size_t(at[k]), b = a + 1 < frames ? a + 1 : 0;
+                const float part = float(at[k] - double(a)), loud = level[k] * LoopLevel[k];
+                for (int s = 0; s < 2; ++s) side[s] += (loop[a * 2 + s] + (loop[b * 2 + s] - loop[a * 2 + s]) * part) * loud;
+                // From a fourth below up to its own pitch. Both belong to the same chord as the rest.
+                if ((at[k] += k == 2 ? .75 + .25 * double(rise) : 1) >= double(frames)) at[k] -= double(frames);
             }
             for (const Voice &v : voices)
                 if (v.at + size_t(i) + 1 < v.clip->size()) { side[0] += (*v.clip)[v.at + size_t(i)] * ClipLevel; side[1] += (*v.clip)[v.at + size_t(i) + 1] * ClipLevel; }

@@ -186,13 +186,23 @@ impl Link {
     }
 }
 
+/// How long data may go unconfirmed before the connection counts as lost.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SILENCE: Duration = Duration::from_secs(20);
+
 /// Notices a device that vanished without saying so, such as a laptop going to sleep.
 pub(crate) fn tune(tcp: &TcpStream) -> Result<()> {
     tcp.set_nodelay(true)?;
+    let socket = socket2::SockRef::from(tcp);
+    // While nothing is being sent, such as when the other device saves the last of it.
     let alive = socket2::TcpKeepalive::new()
-        .with_time(Duration::from_secs(15))
-        .with_interval(Duration::from_secs(5));
-    socket2::SockRef::from(tcp).set_tcp_keepalive(&alive)?;
+        .with_time(Duration::from_secs(10))
+        .with_interval(Duration::from_secs(4))
+        .with_retries(3);
+    socket.set_tcp_keepalive(&alive)?;
+    // While data is on its way. The system would otherwise keep trying for many minutes.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    socket.set_tcp_user_timeout(Some(SILENCE))?;
     Ok(())
 }
 

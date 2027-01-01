@@ -19,9 +19,9 @@ Window {
     readonly property var offer: offers.length ? offers[0] : null
     property var arrivedPaths: []
     property string arrivedFrom: ""
-    property real speedAt: 0
-    property real speedFrom: 0
     property string speed: ""
+    property string lost: ""           // who we lost touch with in the middle of a transfer
+    property real lostAt: 0
     property bool receiving: false
     property string folderName: ""
     property string sentTo: ""         // shown for a moment after everything arrived
@@ -36,20 +36,28 @@ Window {
     function send() {
         if (stage.phase !== "hold" || !stage.count) return
         if (!target) { pair.visible = true; return }
-        note = ""; speed = ""; speedAt = 0; left = 0
+        note = ""; speed = ""; left = 0; found()
         link.run({ do: "send", to: to, paths: stage.paths() })
         stage.send(); sound.play("send")
     }
-    function moved(done, total) {
-        const now = Date.now()
-        if (!speedAt) { speedAt = now; speedFrom = done }
-        else if (now - speedAt > 400) speed = size((done - speedFrom) / (now - speedAt) * 1000) + "/s"
-        stage.progress = total ? done / total : 1
+    function moved(e) {
+        if (lost) { found(); note = "Back on. Carrying on from where it stopped."; quiet.restart() }
+        speed = e.speed ? size(e.speed) + "/s" : ""
+        stage.progress = e.total ? e.done / e.total : 1
+        sound.pull(e.pull, e.rise)
     }
+    // ---- a dropped connection: said at once, heard once, and plain to see until it is over ----
+    function dropped(who) {
+        if (lost) return
+        lost = who; lostAt = Date.now(); speed = ""; note = ""; stage.lost = true
+        sound.pull(0, 0); sound.play("back")
+        if (!win.active) link.notify("Lost the connection to " + who, "It carries on by itself when the connection is back.")
+    }
+    function found() { lost = ""; stage.lost = false; gaveUp.stop() }
     function decide(yes) {
         if (!offer) return
         link.run({ do: "answer", offer: offer.offer, accept: yes })
-        if (yes) { speedAt = 0; speed = ""; receiving = true; stage.forget(); arrivedPaths = [] }
+        if (yes) { found(); speed = ""; receiving = true; stage.forget(); arrivedPaths = [] }
         offers = offers.slice(1)
     }
 
@@ -76,11 +84,12 @@ Window {
 
     readonly property string status: {
         const who = target ? target.name : ""
+        if (lost) return receiving ? "Nothing is lost. It carries on when " + lost + " is back." : "Nothing is lost. Trying to reach " + lost + " again."
         if (note) return note
         if (receiving) return stage.progress >= 0 ? "Receiving, " + Math.floor(stage.progress * 100) + "%" + (speed ? ", " + speed : "") : "Receiving"
         if (stage.phase === "flight") {
             if (stage.answer === "no") return stage.why
-            if (stage.answer === "yes") return "Sending, " + Math.floor(Math.max(0, stage.progress) * 100) + "%" + (speed ? ", " + speed : "")
+            if (stage.answer === "yes") return stage.progress >= 1 ? "Finishing up on " + who : "Sending, " + Math.floor(Math.max(0, stage.progress) * 100) + "%" + (speed ? ", " + speed : "")
             return left ? "Waiting for " + who + ", " + left + " s" : "Reaching " + who
         }
         if (arrivedPaths.length) return "Saved in " + folderName
@@ -99,11 +108,15 @@ Window {
             case "ready": win.folderName = e.folder.split("/").pop(); break
             case "trouble": win.note = e.text; break
             case "waiting": win.left = e.seconds; break
-            case "sending": stage.reply(true); win.moved(e.done, e.total); break
-            case "reconnecting": win.note = "Lost the connection. Trying again."; quiet.restart(); break
+            case "sending": stage.reply(true); win.moved(e); break
+            case "reconnecting": win.dropped(win.target ? win.target.name : "the other device"); break
+            case "stalled": win.dropped(e.from || (win.target ? win.target.name : "the other device")); break
             case "skipped": win.note = "Left out " + e.name + ", which is a link or a special file."; quiet.restart(); break
-            case "sent": stage.reply(true); stage.progress = 1; sentPause.restart(); break
-            case "not_sent": if (stage.phase === "flight" && stage.answer !== "no") sound.play("back"); stage.progress = -1; win.left = 0; stage.reply(false, e.text); win.note = e.text; break
+            case "sent": win.found(); stage.reply(true); stage.progress = 1; sentPause.restart(); break
+            case "not_sent": 
+                // Heard already if the connection was lost only a moment ago.
+                if (stage.phase === "flight" && stage.answer !== "no" && !(win.lost && Date.now() - win.lostAt < 2500)) sound.play("back")
+                win.found(); sound.pull(0, 0); stage.progress = -1; win.left = 0; stage.reply(false, e.text); win.note = e.text; break
             case "offer":
                 win.offers = win.offers.concat([e]); sound.play("offer")
                 if (!win.active) { link.notify(e.from + " wants to send you something", win.about(e)); win.alert(0) }
@@ -114,17 +127,17 @@ Window {
                 if (over) { win.note = over.from + " took it back."; quiet.restart() }
                 break
             }
-            case "receiving": win.receiving = true; win.moved(e.done, e.total); break
+            case "receiving": win.receiving = true; win.moved(e); break
             case "received":
-                win.receiving = false; stage.progress = -1; win.note = ""
+                win.found(); sound.pull(0, 0); win.receiving = false; stage.progress = -1; win.note = ""
                 win.arrivedPaths = e.places; win.arrivedFrom = e.from
                 preview.open = false; stage.arrive(link.lookAt(e.places)); sound.play("done")
                 if (!win.active) link.notify("Received from " + e.from, e.count === 1 ? "1 item is in your folder." : e.count + " items are in your folder.")
                 break
             case "interrupted":
                 if (!win.receiving) break
-                win.receiving = false; stage.progress = -1
-                win.note = "The transfer from " + e.from + " stopped. It carries on if they send it again."
+                // The sender usually comes back by itself, so wait a little before putting it away.
+                win.dropped(e.from); gaveUp.from = e.from; gaveUp.restart()
                 break
             case "code": pair.code = e.code; pair.address = e.address || ""; codeEnds.interval = e.seconds * 1000; codeEnds.restart(); break
             case "code_closed": pair.code = ""; break
@@ -143,13 +156,22 @@ Window {
     // The hum under it all: airy when empty, and heavier with every file in orbit. It rests
     // while you are in another window, unless something is on its way.
     readonly property bool audible: win.active && win.visibility !== Window.Minimized || stage.phase === "flight" || receiving
-    readonly property real weight: receiving || stage.phase === "flight" ? 1 : stage.count ? Math.min(1, .5 + stage.count * .05) : 0
+    readonly property real weight: lost ? 0 : receiving || stage.phase === "flight" ? 1 : stage.count ? Math.min(1, .5 + stage.count * .05) : 0
     function hum() { audible && sound.on ? sound.orbit(1 - weight * .6, weight) : sound.orbit(0, 0) }
     onAudibleChanged: hum()
     onWeightChanged: hum()
     Connections { target: sound; function onOnChanged() { win.hum() } }
     Timer { id: quiet; interval: 5000; onTriggered: win.note = "" }
-    Timer { id: sentPause; interval: 900; onTriggered: { win.sentTo = win.target ? win.target.name : "the other device"; stage.finish(); stage.progress = -1; sound.play("done"); sentNote.restart() } }
+    Timer { id: sentPause; interval: 900; onTriggered: { win.sentTo = win.target ? win.target.name : "the other device"; stage.finish(); stage.progress = -1; sound.pull(0, 0); sound.play("done"); sentNote.restart() } }
+    Timer {
+        id: gaveUp
+        property string from: ""
+        interval: 15000
+        onTriggered: {
+            win.found(); win.receiving = false; stage.progress = -1
+            win.note = "The transfer from " + from + " stopped. It carries on if they send it again."
+        }
+    }
     Timer { id: sentNote; interval: 3200; onTriggered: win.sentTo = "" }
     Timer { id: codeEnds; onTriggered: if (pair.code) link.run({ do: "hide_code" }) }
     Timer { interval: 1000; repeat: true; running: win.left > 1 && stage.phase === "flight" && stage.answer === ""; onTriggered: win.left-- }
@@ -190,7 +212,7 @@ Window {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter; y: 34
             visible: text !== ""; color: "#f6f3fc"; font.pixelSize: 26; font.weight: Font.DemiBold
-            text: drop.containsDrag ? "Let go to drop it in" : win.offer || pair.visible ? "" : win.sentTo && !stage.count ? "It's all on " + win.sentTo : win.arrivedPaths.length ? "From " + win.arrivedFrom : !stage.count && stage.phase === "hold" && !win.receiving ? "Drop anything in here" : ""
+            text: win.lost && !win.offer && !pair.visible ? "Lost the connection to " + win.lost : drop.containsDrag ? "Let go to drop it in" : win.offer || pair.visible ? "" : win.sentTo && !stage.count ? "It's all on " + win.sentTo : win.arrivedPaths.length ? "From " + win.arrivedFrom : !stage.count && stage.phase === "hold" && !win.receiving ? "Drop anything in here" : ""
             textFormat: Text.PlainText
         }
 

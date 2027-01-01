@@ -23,6 +23,6 @@ target_link_libraries(tachyon-app PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::DB
 qt_add_resources(tachyon-app "qml" PREFIX "/" FILES
   qml/Main.qml qml/Stage.qml qml/Tile.qml qml/Chip.qml qml/PushButton.qml qml/Card.qml qml/PairCard.qml qml/Field.qml qml/Preview.qml qml/SoundButton.qml icon.png)
 qt_add_resources(tachyon-app "sounds" PREFIX "/sounds" BASE ../sounds FILES
-  ../sounds/orbit-light.wav ../sounds/orbit-heavy.wav ../sounds/send.wav ../sounds/done.wav ../sounds/back.wav ../sounds/offer.wav)
+  ../sounds/orbit-light.wav ../sounds/orbit-heavy.wav ../sounds/send.wav ../sounds/done.wav ../sounds/back.wav ../sounds/offer.wav ../sounds/pull.wav)
 qt_add_shaders(tachyon-app "shaders" PREFIX "/" GLSL "100 es,120,150" FILES globe.frag)
 install(TARGETS tachyon-app DESTINATION bin)

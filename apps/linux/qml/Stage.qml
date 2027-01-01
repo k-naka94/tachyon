@@ -10,6 +10,7 @@ Item {
     property string answer: ""         // "", yes, no
     property string why: ""
     property real progress: -1
+    property bool lost: false          // the connection dropped; the globe dims and breathes
     property bool calling: false       // someone is offering us something
     property int count: 0
     property string summary: ""
@@ -229,7 +230,8 @@ Item {
             const c = landedChips.itemAt(gi), b = berth(gi, arrivals.length, 0, 1)
             if (c) { c.px = b.x; c.py = b.y + 72 * b.s + 6; c.z = 560; c.opacity = clamp(c.opacity + (g.list.every(i => landed.itemAt(i) && landed.itemAt(i).p >= 1) ? dt * 5 : -1)) }
         })
-        const busy = phase === "flight" && gone < n || calling || progress >= 0 && progress < 1
+        const busy = !lost && (phase === "flight" && gone < n || calling || progress >= 0 && progress < 1)
+        dim += ((lost ? .34 + .12 * Math.sin(t * 2.6) : 1) - dim) * (still ? 1 : 1 - Math.exp(-dt * 5))
         flow += ((busy ? 1 : phase === "flight" ? .25 : 0) - flow) * (still ? 1 : 1 - Math.exp(-dt * 3))
         for (let i = 0; i < lights.count; i++) {
             const L = lights.itemAt(i), rad = (26 + (i % 4) * 11) * unit, a = t * (1.5 - (i % 4) * .22) + i * 2.4
@@ -260,6 +262,7 @@ Item {
     // Lowers the globe's detail on graphics that can't keep up, and never on those that can.
     property real detail: 1
     property real pace: .016
+    property real dim: 1
     property int judged: 0
     function judge(dt) {
         if (dt > .25) return           // the window was hidden, not slow
@@ -272,7 +275,7 @@ Item {
         anchors.fill: parent
         property real t: stage.t
         property real flow: stage.flow
-        property real lit: 1
+        property real lit: stage.dim
         property real lens: .6
         property real hawk: .6
         property real radius: (92 + stage.flow * 3) * stage.unit
