@@ -162,7 +162,7 @@ impl Shared {
             .collect();
         let mut others: Vec<_> = found
             .values()
-            .filter(|f| !peers.iter().any(|p| f.is(&p.id)))
+            .filter(|f| f.pairing && !peers.iter().any(|p| f.is(&p.id)))
             .map(|f| Stranger {
                 name: f.name.clone(),
                 at: f.addr.to_string(),

@@ -1,9 +1,9 @@
 //! Finds devices on the local network, and lets them find this one.
 //!
 //! What is announced is only a hint about where to connect. Trust still comes from pairing:
-//! a device that lies here fails the TLS handshake. The announcement carries this device's
-//! name and a tag that only devices already holding its key can recognise, so a stranger
-//! can't use it to follow the device from one network to another by its key.
+//! a device that lies here fails the TLS handshake. The announcement carries a random
+//! number and a tag that only devices already holding this device's key can recognise, so a
+//! stranger can't tell who it is. The name is added only while a pairing code is showing.
 
 use std::{
     net::{IpAddr, SocketAddr},
@@ -21,7 +21,7 @@ const SERVICE: &str = "_lan-drop._tcp.local.";
 pub struct Found {
     /// Names this sighting, so `Gone` can refer to it.
     pub key: String,
-    /// What the device calls itself. Not proof of anything.
+    /// What the device calls itself, known only while it is pairing. Not proof of anything.
     pub name: String,
     pub addr: SocketAddr,
     /// It is showing a pairing code right now.
@@ -122,7 +122,7 @@ impl Nearby {
         let pairing = *self.pairing.lock().unwrap();
         let tag = tag(&self.id, &self.nonce);
         let text = [
-            ("name", self.name.as_str()),
+            ("name", if pairing { self.name.as_str() } else { "" }),
             ("n", &self.nonce),
             ("t", &tag),
             ("pair", if pairing { "1" } else { "0" }),

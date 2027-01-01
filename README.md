@@ -32,8 +32,8 @@ Run `sh lan-drop.sh` alone to see every command.
   app never opens a received file.
 - There is no website, account, cloud service or tracking. It listens on TCP port 47810,
   and only while it is open.
-- To be found, a device announces its name on the local network, with a tag that only its paired
-  devices recognise. Finding a device doesn't mean trusting it: the key is checked every time.
+- To be found, a device announces a random number on the local network, with a tag that only its
+  paired devices recognise. It shows its name only while a pairing code is open. Finding a device doesn't mean trusting it: the key is checked every time.
 
 ## Code
 
