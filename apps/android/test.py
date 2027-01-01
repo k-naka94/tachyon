@@ -109,11 +109,17 @@ shell(f"am start -W -a android.intent.action.SEND -t text/plain -n {APP}/.Main -
 find("1 note"); ok("takes shared text"); time.sleep(2)
 pictures = sorted(pathlib.Path(__file__).parent.parent.glob("linux/icons/*.png"))[-3:]
 shell("mkdir -p /sdcard/Pictures")
-for x in pictures: adb("push", str(x), f"/sdcard/Pictures/{x.name}"); shell(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/{x.name}")
-time.sleep(4)
-ids = re.findall(r"_id=(\d+), _display_name=(\d+\.png)", shell("content query --uri content://media/external/images/media --projection _id:_display_name", check=False))
-for n, _ in ids[:3]:
-    shell(f"am start -W -a android.intent.action.SEND -t image/png --grant-read-uri-permission -n {APP}/.Main --eu android.intent.extra.STREAM content://media/external/images/media/{n}"); time.sleep(1.5)
+for x in pictures: adb("push", str(x), f"/sdcard/Pictures/{x.name}")
+shell("content call --uri content://media --method scan_volume --arg external_primary", check=False)
+ids = []
+for _ in range(20):
+    listed = shell("content query --uri content://media/external/images/media --projection _id:_display_name", check=False)
+    ids = [n for n, name in re.findall(r"_id=(\d+), _display_name=(\S+)", listed) if name in {x.name for x in pictures}]
+    if len(ids) == len(pictures): break
+    time.sleep(1)
+if len(ids) != len(pictures): raise SystemExit("the phone's photo library doesn't list the pictures: " + listed)
+for n in ids:
+    print(shell(f"am start -W -a android.intent.action.SEND -t image/png --grant-read-uri-permission -n {APP}/.Main --eu android.intent.extra.STREAM content://media/external/images/media/{n}", check=False).split("\n")[0]); time.sleep(1.5)
 time.sleep(3); shot("orbit")
 size = list(map(int, re.findall(r"\d+", shell("wm size"))[:2]))
 print("on screen:", [v["text"] for v in views() if v.get("text")])
@@ -122,6 +128,8 @@ for _ in range(240):
     if (inbox / "Note.txt").exists(): break
     time.sleep(0.5)
 if (inbox / "Note.txt").read_text() != "See you at eight": raise SystemExit("the note is wrong")
+for x in pictures:
+    if not (inbox / x.name).exists() or digest((inbox / x.name).read_bytes()) != digest(x.read_bytes()): raise SystemExit(f"{x.name} didn't arrive unchanged: {sorted(y.name for y in inbox.iterdir())}")
 ok(f"sends, {len(list(inbox.iterdir()))} things arrived: {sorted(x.name for x in inbox.iterdir())}")
 find("Ready when you are"); ok("is ready again by itself")
 
