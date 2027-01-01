@@ -38,7 +38,9 @@ final class Model {
     /// Where the preview grows out of.
     private(set) var shownFrom = CGPoint.zero
 
+    enum Page { case list, scan, codes }
     var pairing = false { didSet { if !pairing { endPairing() } } }
+    private(set) var page = Page.list
     private(set) var code = ""
     /// The code an iPhone scans, one text per row, with 1 for dark.
     private(set) var invite: [String] = []
@@ -162,6 +164,11 @@ final class Model {
 
     // MARK: pairing
 
+    func turnTo(_ next: Page) {
+        endPairing()
+        page = next
+        if next == .scan { invitePhone() }
+    }
     func invitePhone() { problem = ""; core?.run(["do": "invite_phone"]) }
     func endInvite() {
         if !invite.isEmpty { core?.run(["do": "end_invite"]) }
@@ -179,6 +186,7 @@ final class Model {
     private func endPairing() {
         if !code.isEmpty { core?.run(["do": "hide_code"]) }
         endInvite()
+        page = .list
         code = ""
         problem = ""
         joining = false

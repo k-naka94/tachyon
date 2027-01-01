@@ -24,12 +24,12 @@ await p.waitForSelector('#got:not([hidden])');const h=await p.evaluate(async()=>
 d.kill();await sleep(800);d.ev=[];d.boot();await d.see('devices',e=>e.paired.some(x=>x.near),30000);ok(true,'phone comes back by itself after the computer restarts');
 // strangers
 const c2=await b.newContext(),q=await c2.newPage();await q.goto(site+'/tachyon/app/');
-const hash=link.split('/').pop();
+const un=x=>Buffer.from(x,'base64url').toString('hex'),hash=un(link.split('/').pop());
 const knock=(path,body)=>q.evaluate(async([hash,path,body])=>{const wt=new WebTransport('https://127.0.0.1:47831'+path,{serverCertificateHashes:[{algorithm:'sha-256',value:new Uint8Array(hash.match(/../g).map(x=>parseInt(x,16)))}]});wt.closed.catch(()=>{});try{await wt.ready}catch{return 'refused'}
  const s=await wt.createBidirectionalStream(),w=s.writable.getWriter();const b=Uint8Array.from(body);await w.write(b).catch(()=>{});const r=s.readable.getReader();const t=Date.now();let n=0;try{for(;;){const{done,value}=await Promise.race([r.read(),new Promise((_,x)=>setTimeout(()=>x(Error('quiet')),14000))]);if(done)break;n+=value.length}}catch(e){return `closed after ${((Date.now()-t)/1000).toFixed(0)}s, ${n} bytes, ${e.message}`}return 'ended '+n},[hash,path,[...body]]);
 ok(await knock('/else',[])==='refused','a wrong address is refused');
 console.log('   offers straight away:',await knock('/tachyon/1',[0,0,0,0]),'|',await knock('/tachyon/1',[255,255,255,255,1,2,3]),'|',await knock('/tachyon/1',[]));
-const wrong=await q.evaluate(async([h,tok])=>{const m=await import('/tachyon/app/wire.js');try{await m.Computer.pair({at:'127.0.0.1',port:47831,token:tok,certs:[h]},'x');return 'paired'}catch(e){return e.constructor.name}},[hash,link.split('/').at(-2)]);ok(wrong==='NotPaired','a used code pairs nobody else');
+const wrong=await q.evaluate(async([h,tok])=>{const m=await import('/tachyon/app/wire.js');try{await m.Computer.pair({at:'127.0.0.1',port:47831,token:tok,certs:[h]},'x');return 'paired'}catch(e){return e.constructor.name}},[hash,un(link.split('/').at(-2))]);ok(wrong==='NotPaired','a used code pairs nobody else');
 d.do({do:'invite_phone'});await d.see('invite');const guess=await q.evaluate(async h=>{const m=await import('/tachyon/app/wire.js');try{await m.Computer.pair({at:'127.0.0.1',port:47831,token:'0'.repeat(32),certs:[h]},'x');return 'paired'}catch(e){return e.constructor.name}},hash);ok(guess==='NotPaired','a guessed code pairs nobody');
 ok(JSON.parse(fs.readFileSync(d.cfg.settings+'/phones.json')).length===1,'still one phone');
 http=require('http').createServer((a,s)=>{s.setHeader('content-type','text/html');s.end('x')}).listen(8098);const e=await c2.newPage();await e.goto('http://localhost:8098/');

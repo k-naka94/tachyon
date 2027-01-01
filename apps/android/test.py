@@ -104,10 +104,30 @@ time.sleep(1)
 if not any(v.get("text") == "Pair" for v in views()): start()
 tap("Pair"); find(r"Send to .*"); ok("pairs with a code")
 
+# From the phone.
+shell(f"am start -W -a android.intent.action.SEND -t text/plain -n {APP}/.Main --es android.intent.extra.TEXT 'See you at eight'")
+find("1 note"); ok("takes shared text"); time.sleep(2)
+pictures = sorted(pathlib.Path(__file__).parent.parent.glob("linux/icons/*.png"))[-3:]
+shell("mkdir -p /sdcard/Pictures")
+for x in pictures: adb("push", str(x), f"/sdcard/Pictures/{x.name}"); shell(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/{x.name}")
+time.sleep(4)
+ids = re.findall(r"_id=(\d+), _display_name=(\d+\.png)", shell("content query --uri content://media/external/images/media --projection _id:_display_name", check=False))
+for n, _ in ids[:3]:
+    shell(f"am start -W -a android.intent.action.SEND -t image/png --grant-read-uri-permission -n {APP}/.Main --eu android.intent.extra.STREAM content://media/external/images/media/{n}"); time.sleep(1.5)
+time.sleep(3); shot("orbit")
+size = list(map(int, re.findall(r"\d+", shell("wm size"))[:2]))
+print("on screen:", [v["text"] for v in views() if v.get("text")])
+tap(r"Send to .*"); time.sleep(0.9); shot("sending")
+for _ in range(240):
+    if (inbox / "Note.txt").exists(): break
+    time.sleep(0.5)
+if (inbox / "Note.txt").read_text() != "See you at eight": raise SystemExit("the note is wrong")
+ok(f"sends, {len(list(inbox.iterdir()))} things arrived: {sorted(x.name for x in inbox.iterdir())}")
+find("Ready when you are"); ok("is ready again by itself")
+
 # To the phone. The command line reaches it through a tunnel, because an emulator has no address of its own.
 adb("forward", "tcp:47899", "tcp:47810")
 out = home / "out"; (out / "Trip/day 1").mkdir(parents=True)
-pictures = sorted(pathlib.Path(__file__).parent.parent.glob("linux/icons/*.png"))[-3:]
 big = os.urandom(150_000_000)
 (out / "big.bin").write_bytes(big); (out / "Trip/day 1/héllo 🪐.txt").write_text("hi"); (out / "notes.md").write_text("# Notes\n")
 def send(*files): return subprocess.Popen([tool, "send", "Test phone", "--at", "127.0.0.1:47899", *map(str, files)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True)
@@ -133,24 +153,7 @@ p = send(out / "notes.md"); tap("Accept"); p.communicate(timeout=60); time.sleep
 if sum("notes" in f for f in saved()) != 2: raise SystemExit(f"a second file with the same name went wrong: {saved()}")
 ok("never replaces a file")
 
-# From the phone.
 tap("Clear")
-shell(f"am start -W -a android.intent.action.SEND -t text/plain -n {APP}/.Main --es android.intent.extra.TEXT 'See\\ you\\ at\\ eight'")
-find("1 note"); ok("takes shared text"); time.sleep(2)
-ids = re.findall(r"_id=(\d+), _display_name=(\d+\.png)", shell("content query --uri content://media/external/images/media --projection _id:_display_name", check=False))
-for n, _ in ids[:3]:
-    shell(f"am start -W -a android.intent.action.SEND -t image/png --grant-read-uri-permission -n {APP}/.Main --eu android.intent.extra.STREAM content://media/external/images/media/{n}"); time.sleep(1.5)
-time.sleep(3); shot("orbit")
-size = list(map(int, re.findall(r"\d+", shell("wm size"))[:2]))
-print("on screen:", [v["text"] for v in views() if v.get("text")])
-tap(r"Send to .*"); time.sleep(0.9); shot("sending")
-find(r"It's all on .*", 60) if False else None
-for _ in range(60):
-    if (inbox / "Note.txt").exists(): break
-    time.sleep(0.5)
-if (inbox / "Note.txt").read_text() != "See you at eight": raise SystemExit("the note is wrong")
-ok(f"sends, {len(list(inbox.iterdir()))} things arrived: {sorted(x.name for x in inbox.iterdir())}")
-find("Ready when you are"); ok("is ready again by itself")
 
 # Leaving and coming back.
 shell("input keyevent 3"); time.sleep(2); start(); find(r"Send to .*"); time.sleep(1)

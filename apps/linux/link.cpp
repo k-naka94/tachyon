@@ -237,3 +237,12 @@ bool Link::frost(QWindow *window) const {
 }
 
 void Link::open(const QStringList &paths) { emit opened(lookAt(paths)); }
+
+QString Link::version() const { return QStringLiteral(TACHYON_VERSION); }
+
+bool Link::leave() {
+    if (m_busy) return false;
+    // After this answer has been sent.
+    QMetaObject::invokeMethod(qApp, &QCoreApplication::quit, Qt::QueuedConnection);
+    return true;
+}

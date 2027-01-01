@@ -35,6 +35,11 @@ jobs:
           sleep 12
           pgrep -x Tachyon
           screencapture -x shots/mac.png || true
+          for page in list scan; do
+            pkill -x Tachyon; sleep 2
+            open /tmp/Tachyon.app --args -show $page; sleep 8
+            screencapture -x shots/mac-$page.png || true
+          done
           cp "$dmg" shots/Tachyon.dmg
           shasum -a 256 shots/Tachyon.dmg
       - if: always()

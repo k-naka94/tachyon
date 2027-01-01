@@ -16,7 +16,6 @@ struct Home: View {
     @State private var swapping = false
     @State private var photos = false
     @State private var picks: [PhotosPickerItem] = []
-    @State private var unpairing: Device?
     @Environment(\.accessibilityReduceMotion) private var calm
     @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.scenePhase) private var phase
@@ -28,7 +27,11 @@ struct Home: View {
         window
             .preferredColorScheme(.dark)
             .tint(Color(hex: 0xb9a2ee))
-            .onAppear { stage.calm = calm; desk.hum(phase == .active) }
+            .onAppear {
+                stage.calm = calm; desk.hum(phase == .active)
+                // For the build's own screenshots: open -a Tachyon --args -show scan
+                if let page = UserDefaults.standard.string(forKey: "show") { model.pairing = true; if page == "scan" { model.turnTo(.scan) } }
+            }
             .onChange(of: calm) { stage.calm = calm }
             .onChange(of: phase) { desk.moved(to: phase) }
             .onChange(of: model.busy) { desk.busyChanged(); desk.hum(phase == .active) }
@@ -61,9 +64,6 @@ struct Home: View {
         #else
         .background(WindowSetup(desk: desk, swap: swap))
         #endif
-        .confirmationDialog("Unpair \(unpairing?.name ?? "")?", isPresented: Binding(get: { unpairing != nil }, set: { if !$0 { unpairing = nil } }), titleVisibility: .visible) {
-            Button("Unpair", role: .destructive) { if let unpairing { model.forget(unpairing) } }
-        } message: { Text("You would need a new code to send to it again.") }
     }
 
     private var layout: some View {
@@ -135,6 +135,7 @@ struct Home: View {
         #if os(macOS)
         .overlay {
             if model.pairing {
+                Color.black.opacity(0.001).onTapGesture { model.pairing = false }
                 Pairing(model: model, name: .constant(""), copy: desk.copy).frame(width: 440).card()
             }
         }
@@ -157,6 +158,7 @@ struct Home: View {
             }
             HStack {
                 Spacer()
+                Button("Devices") { model.pairing.toggle() }.buttonStyle(Glass())
                 Button { desk.sound.on.toggle() } label: { Image(systemName: desk.sound.on ? "speaker.wave.2.fill" : "speaker.slash.fill").font(.system(size: 14)) }
                     .buttonStyle(RoundGlass()).accessibilityLabel("Sounds").accessibilityValue(desk.sound.on ? "On" : "Off")
             }.padding(.horizontal, 14)
@@ -243,8 +245,7 @@ struct Home: View {
                         }
                     }
                     Divider()
-                    Button("Pair another device") { model.pairing = true }
-                    Menu("Unpair") { ForEach(model.devices) { device in Button(device.name) { unpairing = device } } }
+                    Button("Manage devices") { model.pairing = true }
                 } label: { Image(systemName: "chevron.down") }
                     .menuStyle(.button)
                     .menuIndicator(.hidden).buttonStyle(Glass()).fixedSize().accessibilityLabel("Choose a device")

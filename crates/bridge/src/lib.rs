@@ -604,7 +604,7 @@ impl App {
         let phones = phones.context("this device isn't listening")?;
         let at = my_address().context("this device isn't on a network")?;
         let link = phones.invite(at, PHONE_TIME)?;
-        let code = qrcode::QrCode::with_error_correction_level(&link, qrcode::EcLevel::M)?;
+        let code = qrcode::QrCode::with_error_correction_level(&link, qrcode::EcLevel::Q)?;
         let colors = code.to_colors();
         let row = |row: &[qrcode::Color]| {
             let dot = |c: &qrcode::Color| c.select('1', '0');

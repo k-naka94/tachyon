@@ -50,6 +50,7 @@ final class Desk {
 
     init() {
         #if os(macOS)
+        Self.replaceOlder()
         name = Host.current().localizedName ?? "Mac"
         #else
         name = UserDefaults.standard.string(forKey: "name") ?? UIDevice.current.name
@@ -68,6 +69,21 @@ final class Desk {
         }
         start()
     }
+
+    #if os(macOS)
+    /// Opening a new version closes an older one that is still open, so only the new one is seen.
+    private static func replaceOlder() {
+        guard let id = Bundle.main.bundleIdentifier, let mine = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return }
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { other in
+            guard other != .current, let url = other.bundleURL else { return false }
+            // Read fresh, because the app in that place may just have been replaced.
+            let theirs = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String ?? "0"
+            return theirs.compare(mine, options: .numeric) != .orderedDescending
+        }
+        others.forEach { $0.terminate() }
+        for _ in 0..<30 where others.contains(where: { !$0.isTerminated }) { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+    }
+    #endif
 
     // MARK: starting and resting
 

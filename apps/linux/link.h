@@ -15,8 +15,10 @@ public:
     explicit Link(QObject *parent = nullptr);
     ~Link() override;
     void start();
+    Q_PROPERTY(QString version READ version CONSTANT)
     static QString settings();
 
+    Q_PROPERTY(bool busy MEMBER m_busy)
     Q_INVOKABLE void run(const QVariantMap &command);
     /// What to show for each file or folder. Anything that isn't a local file is left out.
     Q_INVOKABLE QVariantList look(const QList<QUrl> &urls) const;
@@ -37,6 +39,10 @@ public:
 public slots:
     /// Called over D-Bus when the app is opened a second time.
     Q_SCRIPTABLE void open(const QStringList &paths);
+    /// Which version this is, so that a newer one can take over.
+    Q_SCRIPTABLE QString version() const;
+    /// Closes this window for a newer version. False in the middle of a transfer.
+    Q_SCRIPTABLE bool leave();
 
 signals:
     void event(const QVariantMap &event);
@@ -45,6 +51,7 @@ signals:
 private:
     static void heard(void *context, const char *event);
     QString fresh(const QString &name);
+    bool m_busy = false;
     Tachyon *m_core = nullptr;
     QTemporaryDir m_pasted;
     uint m_notice = 0;

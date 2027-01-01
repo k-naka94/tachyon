@@ -35,7 +35,7 @@ Window {
     function paste() { const got = link.paste(); got.length ? add(got) : note = "There is nothing to paste yet. Copy something first." }
     function send() {
         if (stage.phase !== "hold" || !stage.count) return
-        if (!target) { pair.visible = true; return }
+        if (!target) { pair.open(); return }
         note = ""; speed = ""; left = 0; found()
         link.run({ do: "send", to: to, paths: stage.paths() })
         stage.send(); sound.play("send")
@@ -106,7 +106,7 @@ Window {
                 if (!e.paired.some(d => d.id === win.to)) { const near = e.paired.find(d => d.near) || e.paired[0]; win.to = near ? near.id : "" }
                 break
             case "ready": win.folderName = e.folder.split("/").pop(); break
-            case "trouble": win.note = e.text; break
+            case "trouble": win.note = e.text; if (pair.visible) pair.problem = e.text; break
             case "waiting": win.left = e.seconds; break
             case "sending": stage.reply(true); win.moved(e); break
             case "reconnecting": win.dropped(win.target ? win.target.name : "the other device"); break
@@ -144,7 +144,7 @@ Window {
             case "code_closed": pair.code = ""; break
             case "paired":
                 if (pair.code) link.run({ do: "hide_code" })
-                pair.code = ""; pair.rows = []; pair.visible = false; win.to = e.id; win.note = "Paired with " + e.name + "."; quiet.restart()
+                pair.rows = []; pair.visible = false; pair.code = ""; win.to = e.id; win.note = "Paired with " + e.name + "."; quiet.restart()
                 break
             case "not_paired": pair.busy = false; pair.problem = e.text; break
             }
@@ -162,6 +162,7 @@ Window {
     onAudibleChanged: hum()
     onWeightChanged: hum()
     Connections { target: sound; function onOnChanged() { win.hum() } }
+    Binding { target: link; property: "busy"; value: stage.phase === "flight" || win.receiving }
     Timer { id: quiet; interval: 5000; onTriggered: win.note = "" }
     Timer { id: sentPause; interval: 900; onTriggered: { win.sentTo = win.target ? win.target.name : "the other device"; stage.finish(); stage.progress = -1; sound.pull(0, 0); sound.play("done"); sentNote.restart() } }
     Timer {
@@ -235,7 +236,8 @@ Window {
                 }
             }
         }
-        PairCard { id: pair; objectName: "pair"; visible: false; anchors.centerIn: stage; z: 800; onClosed: visible = false; onVisibleChanged: if (!visible) { if (code) link.run({ do: "hide_code" }); endInvite() } }
+        MouseArea { anchors.fill: parent; visible: pair.visible; z: 790; onPressed: pair.visible = false }
+        Devices { id: pair; objectName: "pair"; visible: false; devices: win.devices; anchors.centerIn: stage; z: 800; onClosed: visible = false }
 
         Preview {
             id: preview
@@ -248,6 +250,7 @@ Window {
             onLocated: link.show([item.path])
         }
 
+        PushButton { objectName: "devices"; text: "Devices"; implicitHeight: 40; anchors.right: parent.right; anchors.rightMargin: 64; y: 16; z: 600; visible: !preview.open; onClicked: pair.visible ? pair.visible = false : pair.open() }
         SoundButton { x: parent.width - width - 16; y: 16; z: 600; visible: !preview.open }
 
         // ---- bottom bar ----
@@ -275,7 +278,7 @@ Window {
                 PushButton { visible: win.arrivedPaths.length > 0 && stage.phase === "hold"; text: "Show in folder"; onClicked: link.show(win.arrivedPaths) }
                 PushButton { visible: win.arrivedPaths.length > 0 && stage.phase === "hold"; text: "Clear"; onClicked: { win.arrivedPaths = []; stage.forget() } }
                 PushButton { visible: stage.phase === "flight"; text: "Cancel"; enabled: stage.answer !== "no" && stage.progress < 1; onClicked: link.run({ do: "cancel" }) }
-                PushButton { objectName: "send"; visible: stage.phase === "hold" && !win.arrivedPaths.length; main: true; enabled: !win.target || stage.count > 0 && !win.receiving; width: Math.min(implicitWidth, 230); text: win.target ? "Send to " + win.target.name : "Pair a device"; onClicked: win.target ? win.send() : pair.visible = true }
+                PushButton { objectName: "send"; visible: stage.phase === "hold" && !win.arrivedPaths.length; main: true; enabled: !win.target || stage.count > 0 && !win.receiving; width: Math.min(implicitWidth, 230); text: win.target ? "Send to " + win.target.name : "Pair a device"; onClicked: win.target ? win.send() : pair.open() }
                 PushButton { visible: stage.phase === "hold" && win.devices.length > 0 && !win.arrivedPaths.length; text: "▾"; Accessible.name: "Choose a device"; onClicked: menu.visible = !menu.visible }
             }
         }
@@ -294,21 +297,14 @@ Window {
                         required property var modelData
                         width: list.width; height: 44; radius: 10; color: pick.containsMouse || modelData.id === win.to ? "#1effffff" : "transparent"
                         Rectangle { x: 12; anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: modelData.near ? "#a98be8" : "#4c4658" }
-                        Text { x: 30; width: parent.width - 110; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: modelData.name; color: "#f4f1fa"; font.pixelSize: 15; textFormat: Text.PlainText }
+                        Text { x: 30; width: parent.width - 42; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: modelData.name; color: "#f4f1fa"; font.pixelSize: 15; textFormat: Text.PlainText }
                         MouseArea { id: pick; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { win.to = modelData.id; menu.visible = false } }
-                        Text {
-                            id: unpair
-                            property bool sure: false
-                            anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
-                            visible: pick.containsMouse || off.containsMouse; text: sure ? "Really?" : "Unpair"; color: sure ? "#ffb4c0" : "#b7b0c6"; font.pixelSize: 13
-                            MouseArea { id: off; anchors.fill: parent; anchors.margins: -10; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onExited: unpair.sure = false; onClicked: unpair.sure ? link.run({ do: "forget", id: modelData.id }) : unpair.sure = true }
-                        }
                     }
                 }
                 Rectangle {
                     width: list.width; height: 44; radius: 10; color: another.containsMouse ? "#1effffff" : "transparent"
-                    Text { x: 30; anchors.verticalCenter: parent.verticalCenter; text: "Pair another device"; color: "#cdbcf7"; font.pixelSize: 15 }
-                    MouseArea { id: another; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { menu.visible = false; pair.visible = true } }
+                    Text { x: 30; anchors.verticalCenter: parent.verticalCenter; text: "Manage devices"; color: "#cdbcf7"; font.pixelSize: 15 }
+                    MouseArea { id: another; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { menu.visible = false; pair.open() } }
                 }
             }
         }

@@ -14,6 +14,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Context, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as SHORT, Engine};
 use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_FIXED};
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -195,7 +196,8 @@ impl Phones {
     pub fn invite(&self, at: IpAddr, time: Duration) -> Result<String> {
         let token = random::<16>()?;
         let certs = self.certs()?;
-        let print = fingerprint(current(&certs)?)?;
+        // Written shorter than hex, which makes the code easier to scan.
+        let print = SHORT.encode(unhex(&fingerprint(current(&certs)?)?)?);
         *self.ticket.lock().unwrap() = Some(Ticket {
             token,
             until: Instant::now() + time,
@@ -205,7 +207,7 @@ impl Phones {
             "{}{PAGE}#{at}/{}/{}/{print}",
             self.site,
             self.port,
-            hex(&token)
+            SHORT.encode(token)
         ))
     }
 

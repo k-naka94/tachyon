@@ -1,54 +1,118 @@
 import SwiftUI
 
+/// Everything about other devices: the saved ones, and the ways to add one.
 struct Pairing: View {
     let model: Model
     @Binding var name: String
     var copy: (String) -> Void
     @State private var at = ""
     @State private var typed = ""
+    @State private var sure: String?
     @FocusState private var typing: Bool
 
     private var ready: Bool { !model.joining && !at.isEmpty && typed.count > 11 }
 
     var body: some View {
-        Group { if model.invite.isEmpty { codes } else { phone } }
-            .foregroundStyle(.white)
-            .padding(22)
-            .onAppear(perform: choose)
-            .onChange(of: model.strangers) { choose() }
+        Group {
+            switch model.page {
+            case .list: list
+            case .scan: scan
+            case .codes: codes
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(22)
+        .onAppear(perform: choose)
+        .onChange(of: model.strangers) { choose() }
+        .onChange(of: model.page) { sure = nil; typed = "" }
     }
 
-    private var phone: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Pair an iPhone").font(.system(size: 21, weight: .semibold))
-                Spacer()
-                Button { model.pairing = false } label: { Image(systemName: "xmark") }.buttonStyle(RoundGlass()).accessibilityLabel("Close")
-            }
-            quiet("Point the iPhone's camera at this code and open it in Safari. The iPhone has to be on the same network, with iOS 26.4 or newer.")
-            Squares(rows: model.invite).frame(width: 260, height: 260).frame(maxWidth: .infinity)
-            quiet("Works for 15 minutes, for one iPhone.")
-            Button("Back") { model.endInvite() }.buttonStyle(Glass()).frame(maxWidth: .infinity, alignment: .trailing)
+    private func top(_ title: String) -> some View {
+        HStack {
+            Text(title).font(.system(size: 21, weight: .semibold))
+            Spacer()
+            Button { model.pairing = false } label: { Image(systemName: "xmark") }.buttonStyle(RoundGlass()).accessibilityLabel("Close")
         }
     }
 
+    private var back: some View {
+        Button("Back") { model.turnTo(.list) }.buttonStyle(Glass()).frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    // MARK: saved devices
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            top("Devices")
+            quiet(model.devices.isEmpty ? "Nothing is paired yet. You only pair each device once, and it's saved only on this device." : "Paired devices are saved only on this device.")
+            if !model.devices.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(model.devices) { device in row(device) }
+                    line
+                }
+            }
+            heading(model.devices.isEmpty ? "Add one" : "Add another")
+            #if os(macOS)
+            HStack(spacing: 8) {
+                Button { model.turnTo(.scan) } label: { Text("Pair an iPhone").frame(maxWidth: .infinity) }.buttonStyle(Glass(main: true))
+                Button { model.turnTo(.codes) } label: { Text("Mac, Linux or Android").frame(maxWidth: .infinity) }.buttonStyle(Glass())
+            }
+            #else
+            Button { model.turnTo(.codes) } label: { Text("Pair a device").frame(maxWidth: .infinity) }.buttonStyle(Glass(main: true))
+            #endif
+            wrong
+            Text(verbatim: "Tachyon \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")").font(.system(size: 13)).foregroundStyle(Color(hex: 0xa29bb2))
+        }
+    }
+
+    private func row(_ device: Device) -> some View {
+        let asking = sure == device.id
+        return VStack(spacing: 0) {
+            line
+            HStack(spacing: 12) {
+                Circle().fill(Color(hex: device.near ? 0xa98be8 : 0x4c4658)).frame(width: 9, height: 9)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: device.name).font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    Text(asking ? "It would need a new code to connect again." : device.near ? "Ready" : "Not open right now")
+                        .font(.system(size: 12)).foregroundStyle(Color(hex: asking ? 0xffb4c0 : 0xb7b0c6)).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 4)
+                Button(asking ? "Yes, remove" : "Remove") {
+                    if asking { model.forget(device); sure = nil } else { sure = device.id }
+                }
+                .buttonStyle(Glass()).fixedSize().accessibilityLabel("\(asking ? "Yes, remove" : "Remove") \(device.name)")
+            }
+            .padding(.vertical, 7)
+        }
+    }
+
+    // MARK: an iPhone
+
+    private var scan: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            top("Pair an iPhone")
+            quiet("Point the iPhone's camera at this code and open it in Safari. It needs the same network and iOS 26.4 or newer.")
+            if model.invite.isEmpty {
+                if model.problem.isEmpty { quiet("This code has expired. Go back and show a new one.") }
+            } else {
+                ScanCode(rows: model.invite).frame(width: 300, height: 300).frame(maxWidth: .infinity)
+                quiet("Works for 15 minutes, for one iPhone.")
+            }
+            wrong
+            back
+        }
+    }
+
+    // MARK: everything else
+
     private var codes: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Pair a device").font(.system(size: 21, weight: .semibold))
-                Spacer()
-                Button { model.pairing = false } label: { Image(systemName: "xmark") }.buttonStyle(RoundGlass()).accessibilityLabel("Close")
-            }
-            quiet("Show a code on one device and type it on the other. You only do this once.")
+            top("Pair a device")
+            quiet("Show a code on one device and type it on the other.")
 
             heading("Show a code here")
             if model.code.isEmpty {
-                HStack(spacing: 8) {
-                    Button("Show code") { model.showCode() }.buttonStyle(Glass())
-                    #if os(macOS)
-                    Button("iPhone") { model.invitePhone() }.buttonStyle(Glass())
-                    #endif
-                }
+                Button("Show code") { model.showCode() }.buttonStyle(Glass())
             } else {
                 HStack(spacing: 12) {
                     Text(verbatim: model.code).font(.system(size: 28, weight: .bold, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.6).textSelection(.enabled)
@@ -62,7 +126,7 @@ struct Pairing: View {
                 field("Name", $name)
             }
             #endif
-            Rectangle().fill(Color.white.opacity(0.13)).frame(height: 1)
+            line
 
             heading("Type a code from another device")
             if !model.strangers.isEmpty {
@@ -78,9 +142,10 @@ struct Pairing: View {
                 field("192.168.1.20", $at).frame(width: 148)
                 field("Code", $typed).focused($typing).onSubmit(go)
             }
-            HStack {
-                Text(verbatim: model.problem).font(.system(size: 14)).foregroundStyle(Color(hex: 0xffb4c0)).fixedSize(horizontal: false, vertical: true)
+            wrong
+            HStack(spacing: 8) {
                 Spacer(minLength: 8)
+                Button("Back") { model.turnTo(.list) }.buttonStyle(Glass())
                 Button(model.joining ? "Pairing" : "Pair", action: go).buttonStyle(Glass(main: true)).disabled(!ready)
             }
         }
@@ -91,6 +156,12 @@ struct Pairing: View {
         let showing = model.strangers.filter(\.pairing)
         if at.isEmpty, showing.count == 1 { at = showing[0].at }
     }
+    @ViewBuilder private var wrong: some View {
+        if !model.problem.isEmpty {
+            Text(verbatim: model.problem).font(.system(size: 14)).foregroundStyle(Color(hex: 0xffb4c0)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    private var line: some View { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
     private func heading(_ text: String) -> some View { Text(text).font(.system(size: 15, weight: .semibold)) }
     private func quiet(_ text: String) -> some View { Text(verbatim: text).font(.system(size: 14)).foregroundStyle(Color(hex: 0xcfc8dd)).fixedSize(horizontal: false, vertical: true) }
     private func field(_ hint: String, _ text: Binding<String>) -> some View {
@@ -105,20 +176,57 @@ struct Pairing: View {
     }
 }
 
-/// A code for a camera to scan, with its quiet white edge.
-private struct Squares: View {
+/// The code an iPhone scans, drawn as stars around a black hole. It stays dark on light, keeps its
+/// three corner marks, and has enough spare squares to lose the ones under the globe.
+struct ScanCode: View {
     let rows: [String]
+
     var body: some View {
         Canvas { context, size in
-            let dot = (size.width / CGFloat(rows.count + 8)).rounded(.down)
-            let edge = (size.width - dot * CGFloat(rows.count)) / 2
-            var dark = Path()
+            let n = rows.count
+            guard n > 20 else { return }
+            let d = size.width / CGFloat(n + 7), edge = d * 3.5, mid = CGPoint(x: size.width / 2, y: size.width / 2), hole = d * 5.6
+            var dots = Path()
             for (y, row) in rows.enumerated() {
-                for (x, c) in row.enumerated() where c == "1" { dark.addRect(CGRect(x: edge + CGFloat(x) * dot, y: edge + CGFloat(y) * dot, width: dot, height: dot)) }
+                for (x, c) in row.enumerated() where c == "1" {
+                    if (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7) { continue }
+                    let p = CGPoint(x: edge + (CGFloat(x) + 0.5) * d, y: edge + (CGFloat(y) + 0.5) * d)
+                    if hypot(p.x - mid.x, p.y - mid.y) < hole { continue }
+                    dots.addEllipse(in: CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d))
+                }
             }
-            context.fill(dark, with: .color(Color(hex: 0x0b0714)))
+            let ink = Gradient(stops: [.init(color: Color(hex: 0x6a35cf), location: 0), .init(color: Color(hex: 0x43208c), location: 0.45), .init(color: Color(hex: 0x1d0d45), location: 1)])
+            context.fill(dots, with: .radialGradient(ink, center: mid, startRadius: hole, endRadius: size.width * 0.62))
+
+            // The corner marks.
+            for (x, y) in [(0, 0), (n - 7, 0), (0, n - 7)] {
+                let px = edge + CGFloat(x) * d, py = edge + CGFloat(y) * d
+                context.stroke(Path(roundedRect: CGRect(x: px + d / 2, y: py + d / 2, width: d * 6, height: d * 6), cornerRadius: d * 1.5), with: .color(Color(hex: 0x34176f)), lineWidth: d)
+                context.fill(Path(roundedRect: CGRect(x: px + d * 2, y: py + d * 2, width: d * 3, height: d * 3), cornerRadius: d * 1.2), with: .color(Color(hex: 0x12072e)))
+            }
+
+            // The globe in the middle, with the near side of its ring in front.
+            let r = d * 3.2
+            context.translateBy(x: mid.x, y: mid.y)
+            context.rotate(by: .radians(-0.18))
+            let rings: [(wide: CGFloat, line: CGFloat, far: UInt32, near: UInt32)] = [(1.62, 0.5, 0xc9b3f6, 0xc9b3f6), (1.5, 0.34, 0x9468e6, 0xa57df0), (1.36, 0.3, 0x6a35cf, 0x7a45dd)]
+            for ring in rings {
+                context.stroke(Path(ellipseIn: CGRect(x: -r * ring.wide, y: -r * ring.wide * 0.36, width: r * ring.wide * 2, height: r * ring.wide * 0.72)), with: .color(Color(hex: ring.far)), lineWidth: d * ring.line)
+            }
+            let globe = Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
+            context.fill(globe, with: .color(Color(hex: 0x07030f)))
+            context.stroke(globe, with: .color(Color(hex: 0x8a58e6)), lineWidth: d * 0.55)
+            for ring in rings {
+                var front = Path()
+                for a in 0...32 {
+                    let t = CGFloat.pi * CGFloat(a) / 32, p = CGPoint(x: cos(t) * r * ring.wide, y: sin(t) * r * ring.wide * 0.36)
+                    if a == 0 { front.move(to: p) } else { front.addLine(to: p) }
+                }
+                context.stroke(front, with: .color(Color(hex: ring.near)), lineWidth: d * ring.line)
+            }
         }
-        .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Color(hex: 0xf4effd), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .environment(\.colorScheme, .light)
         .accessibilityLabel("Code for the iPhone to scan")
     }
 }
