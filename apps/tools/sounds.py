@@ -1,7 +1,7 @@
 """Draws every sound in the app from scratch, so there is nothing to license.
 All of it sits in A major with an open fifth, so any sound can play over the orbit."""
 import numpy as np, wave, sys, os
-OUT=os.path.dirname(os.path.abspath(__file__)); rng=np.random.default_rng(7)
+OUT=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','sounds'); rng=np.random.default_rng(7)
 def save(name,x,rate,peak):
     x=x/np.abs(x).max()*peak; d=(x*32767+(rng.random(x.shape)-rng.random(x.shape))*.5).round().astype('<i2')
     with wave.open(f'{OUT}/{name}.wav','wb') as w: w.setnchannels(2); w.setsampwidth(2); w.setframerate(rate); w.writeframes(d.tobytes())

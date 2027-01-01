@@ -1,7 +1,7 @@
 # Tachyon
 
 Sends files, folders, photos and text straight between your own devices over the local network.
-Fedora has an app with a window. The Mac uses the command-line version until its app exists.
+It has an app for Fedora, Mac and iPhone.
 
 ## Fedora
 
@@ -15,13 +15,29 @@ it large, remove it, or swap it for another. Received files go to Downloads. The
 
 ## Mac
 
-The first run builds the program, which needs Rust (`brew install rust`).
+Needs Xcode 16 or newer and Rust (`brew install rust`).
 
-- Receive: `sh tachyon.sh receive`
-- Send: `sh tachyon.sh send FEDORA-NAME file-or-folder`
-- Pair: `sh tachyon.sh receive --pair` shows a code to type into the Fedora app.
+    sh mac.sh
 
-Run `sh tachyon.sh` alone to see every command.
+This builds the app, puts it in Applications and opens it. Run it again to update. Devices you paired
+with the command-line version stay paired. Received files go to Downloads.
+
+## iPhone
+
+Needs a Mac with Xcode, signed in to your Apple account (Xcode, Settings, Accounts), and rustup
+(`brew install rustup`). On the iPhone, turn on Developer Mode under Settings, Privacy & Security.
+Plug it in, then:
+
+    sh iphone.sh
+
+With a free Apple account the app stops opening after 7 days, and running this again renews it.
+With a paid account it lasts a year. Received files are in the Files app, under Tachyon, and photos can be saved to
+Photos. Keep the app open while it sends or receives. If it is closed, the transfer carries on
+when the same things are sent again.
+
+## Command line
+
+`sh tachyon.sh` runs the version without a window, on a Mac or on Linux. Run it alone to see every command.
 
 ## How it stays safe
 
@@ -41,6 +57,8 @@ Run `sh tachyon.sh` alone to see every command.
 - `crates/bridge`: lets a window in any language drive the core.
 - `crates/cli`: the command-line version.
 - `apps/linux`: the Fedora app, in Qt Quick. The globe is `globe.frag`.
+- `apps/apple`: the Mac and iPhone apps, in SwiftUI. `Engine` holds the logic, tested with `sh apps/apple/Tests/run.sh`.
+- `apps/tools`: makes the icon, the sounds and Apple's copy of the globe.
 
 Run the tests with `cargo test --workspace`. To build the Fedora app from source:
 

@@ -60,8 +60,9 @@ FLAT=.58; ASPECT=.86
 def squircle(m=.047,r=.225):
     q=np.maximum(np.abs(np.stack([X-.5,Y-.5]))-(.5-m-r),0); d=np.hypot(q[0],q[1])-r
     return sm(.0009,-.0009,d),d
-def build(name,cx,cy,R,path,w0,pw,tilt):
+def build(name,cx,cy,R,path,w0,pw,tilt,full=False):
     back,disc,d=hole(cx,cy,R,tilt); body,sd=squircle()
+    if full: body=np.ones((N,N)); sd=-body               # to the edges, as an iPhone wants it
     img=np.ones((N,N,3))*hexc('#0b0910')+hexc('#2a1a4d')*(.55*np.exp(-((X-cx)**2+(Y-cy)**2)/.11))[...,None]
     img*=sm(.985,1.0,d)[...,None]                              # the black globe
     img+=ramp(back)
@@ -80,6 +81,19 @@ def build(name,cx,cy,R,path,w0,pw,tilt):
 V=[('a',.5,.545,.325,bez((.50,.125),(.50,.36),(.50,.50),(.50,.70)),.33,15,-.12),
    ('b',.48,.545,.325,bez((.665,.165),(.585,.36),(.60,.60),(.415,.63)),.33,14,-.16),
    ('c',.5,.54,.33,bez((.405,.17),(.475,.38),(.60,.52),(.50,.68)),.36,14,.13)]
+if sys.argv[1:]==['apple']:
+    # The chosen icon for the iPhone and Mac apps.
+    import json,os
+    out=os.path.join(os.path.dirname(os.path.abspath(__file__)),'../apple/Tachyon/Assets.xcassets'); app=out+'/AppIcon.appiconset'; os.makedirs(app,exist_ok=True)
+    phone=build('/tmp/phone',*V[1][1:],full=True).convert('RGB'); m=int(.047*1024)
+    phone.crop((m,m,1024-m,1024-m)).resize((1024,1024),Image.LANCZOS).save(app+'/phone.png')
+    mac=Image.new('RGBA',(1024,1024)); small=build('/tmp/mac',*V[1][1:]).resize((908,908),Image.LANCZOS); mac.paste(small,(58,58),small)
+    images=[dict(filename='phone.png',idiom='universal',platform='ios',size='1024x1024')]
+    for n in(16,32,128,256,512):
+        for k in(1,2):
+            f=f'mac-{n*k}.png'; mac.resize((n*k,n*k),Image.LANCZOS).save(f'{app}/{f}'); images.append(dict(filename=f,idiom='mac',scale=f'{k}x',size=f'{n}x{n}'))
+    info=dict(author='xcode',version=1)
+    json.dump(dict(images=images,info=info),open(app+'/Contents.json','w'),indent=2); json.dump(dict(info=info),open(out+'/Contents.json','w'),indent=2); sys.exit()
 ims=[build(*v) for v in V]
 S=Image.new('RGB',(1560,760),(42,44,49))
 for i,im in enumerate(ims):
