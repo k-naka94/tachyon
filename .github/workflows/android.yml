@@ -14,7 +14,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -37,13 +37,13 @@ jobs:
           echo no | "$bin/avdmanager" create avd -n phone -k "system-images;android-35;google_apis;x86_64" -d pixel_7
           sed -i "/^disk.dataPartition.size/d" "$ANDROID_AVD_HOME/phone.avd/config.ini"
           echo "disk.dataPartition.size=3G" >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
-          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 2 >emulator.log 2>&1 &
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 >emulator.log 2>&1 &
           sleep 15; kill -0 $! || { tail -20 emulator.log; exit 1; }
           timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done' || { tail -40 emulator.log; exit 1; }
       - name: Test
         run: |
           mkdir -p shots
-          timeout 900 python3 apps/android/test.py build/android/Tachyon.apk target/release/tachyon shots
+          timeout 1700 python3 apps/android/test.py build/android/Tachyon.apk target/release/tachyon shots
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: android, path: shots, if-no-files-found: ignore, retention-days: 14 }

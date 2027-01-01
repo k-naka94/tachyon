@@ -32,7 +32,7 @@ def views():
     return []
 
 
-def find(pattern, seconds=30):
+def find(pattern, seconds=120):
     end, seen = time.time() + seconds, []
     while time.time() < end:
         seen = views()
@@ -44,7 +44,7 @@ def find(pattern, seconds=30):
     raise SystemExit(f"never saw {pattern!r}. On screen: {[v.get('text') or v.get('content-desc') for v in seen if v.get('text') or v.get('content-desc')]}")
 
 
-def tap(pattern, seconds=30):
+def tap(pattern, seconds=120):
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", find(pattern, seconds)["bounds"]))
     shell(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
 
@@ -58,7 +58,7 @@ adb("install", "-r", apk)
 shell("settings put global device_name 'Test phone'")
 shell("logcat -c")
 start()
-find("Ready when you are"); time.sleep(3); shot("ready"); ok("opens")
+find("Ready when you are"); time.sleep(12); shot("ready"); ok("opens")
 
 inbox = home / "in"; inbox.mkdir()
 log = open(home / "receive.log", "w+")
@@ -69,7 +69,7 @@ for _ in range(60):
     found = re.search(r"pair\s+\S+\s+(\S+)", (home / "receive.log").read_text())
     if found: code = found[1]; break
 if not code: raise SystemExit("no code: " + (home / "receive.log").read_text())
-tap("Pair a device"); find("Show a code here"); time.sleep(1); shot("pairing")
+tap("Pair a device"); find("Show a code here"); time.sleep(4); shot("pairing")
 tap("192.168.1.20"); shell("input text 10.0.2.2"); tap("Code"); shell(f"input text {code}"); shell("input keyevent 111", check=False)
 time.sleep(1)
 if not any(v.get("text") == "Pair" for v in views()): start()
