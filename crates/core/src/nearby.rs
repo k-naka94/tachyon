@@ -30,7 +30,44 @@ pub struct Found {
     tag: String,
 }
 
+/// What this device announces. Apps that use the system's own discovery publish it themselves.
+#[derive(Debug, Clone)]
+pub struct Card {
+    pub service: &'static str,
+    /// The name of this one announcement. Random, and new each time the app starts.
+    pub instance: String,
+    pub port: u16,
+    pub text: Vec<(&'static str, String)>,
+}
+
 impl Found {
+    /// A device seen by the system's own discovery, from the text it announced. `None` if it
+    /// isn't one of ours.
+    pub fn read(
+        key: String,
+        addr: SocketAddr,
+        text: impl Fn(&str) -> Option<String>,
+    ) -> Option<Self> {
+        let get = |k: &str| text(k).unwrap_or_default();
+        let nonce = get("n");
+        if nonce.is_empty() {
+            return None;
+        }
+        let name: String = printable(&get("name")).chars().take(40).collect();
+        Some(Self {
+            key,
+            name: if name.trim().is_empty() {
+                "Device".into()
+            } else {
+                name
+            },
+            addr,
+            pairing: get("pair") == "1",
+            nonce,
+            tag: get("t"),
+        })
+    }
+
     /// Whether this claims to be a device we know. Connecting is what proves it.
     pub fn is(&self, id: &DeviceId) -> bool {
         self.tag == tag(id, &self.nonce)
@@ -51,7 +88,7 @@ fn tag(id: &DeviceId, nonce: &str) -> String {
 }
 
 pub struct Nearby {
-    daemon: ServiceDaemon,
+    daemon: Option<ServiceDaemon>,
     name: String,
     nonce: String,
     id: DeviceId,
@@ -67,20 +104,13 @@ impl Nearby {
         port: Option<u16>,
         on: impl Fn(Sighting) + Send + 'static,
     ) -> Result<Self> {
-        let mut random = [0u8; 8];
-        getrandom::fill(&mut random).map_err(|e| anyhow!("no randomness: {e}"))?;
-        let me = Self {
-            daemon: ServiceDaemon::new()?,
-            name: printable(name).chars().take(40).collect(),
-            nonce: random.iter().map(|b| format!("{b:02x}")).collect(),
-            id,
-            port: port.unwrap_or(0),
-            pairing: Mutex::new(false),
-        };
+        let daemon = ServiceDaemon::new()?;
+        let events = daemon.browse(SERVICE)?;
+        let mut me = Self::quiet(id, name, port.unwrap_or(0))?;
+        me.daemon = Some(daemon);
         if port.is_some() {
             me.announce()?;
         }
-        let events = me.daemon.browse(SERVICE)?;
         let mine = me.nonce.clone();
         std::thread::Builder::new()
             .name("nearby".into())
@@ -88,27 +118,20 @@ impl Nearby {
                 while let Ok(event) = events.recv() {
                     match event {
                         ServiceEvent::ServiceResolved(info) => {
-                            let text = |k| info.get_property_val_str(k).unwrap_or_default();
-                            if text("n") == mine || text("n").is_empty() {
+                            if info.get_property_val_str("n") == Some(mine.as_str()) {
                                 continue;
                             }
                             let Some(ip) = best(info.get_addresses_v4().into_iter().collect())
                             else {
                                 continue;
                             };
-                            let name: String = printable(text("name")).chars().take(40).collect();
-                            on(Sighting::Found(Found {
-                                key: info.get_fullname().to_owned(),
-                                name: if name.trim().is_empty() {
-                                    "Device".into()
-                                } else {
-                                    name
-                                },
-                                addr: SocketAddr::new(ip, info.get_port()),
-                                pairing: text("pair") == "1",
-                                nonce: text("n").to_owned(),
-                                tag: text("t").to_owned(),
-                            }));
+                            let addr = SocketAddr::new(ip, info.get_port());
+                            let text = |k: &str| info.get_property_val_str(k).map(str::to_owned);
+                            if let Some(found) =
+                                Found::read(info.get_fullname().to_owned(), addr, text)
+                            {
+                                on(Sighting::Found(found));
+                            }
                         }
                         ServiceEvent::ServiceRemoved(_, key) => on(Sighting::Gone(key)),
                         _ => {}
@@ -118,19 +141,46 @@ impl Nearby {
         Ok(me)
     }
 
-    fn announce(&self) -> Result<()> {
+    /// Prepares the announcement and leaves publishing it, and looking for others, to the app.
+    /// An iPhone only lets its own discovery service do that.
+    pub fn quiet(id: DeviceId, name: &str, port: u16) -> Result<Self> {
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).map_err(|e| anyhow!("no randomness: {e}"))?;
+        Ok(Self {
+            daemon: None,
+            name: printable(name).chars().take(40).collect(),
+            nonce: random.iter().map(|b| format!("{b:02x}")).collect(),
+            id,
+            port,
+            pairing: Mutex::new(false),
+        })
+    }
+
+    pub fn card(&self) -> Card {
         let pairing = *self.pairing.lock().unwrap();
-        let tag = tag(&self.id, &self.nonce);
-        let text = [
-            ("name", if pairing { self.name.as_str() } else { "" }),
-            ("n", &self.nonce),
-            ("t", &tag),
-            ("pair", if pairing { "1" } else { "0" }),
-        ];
+        let name = if pairing { self.name.as_str() } else { "" };
+        Card {
+            service: SERVICE.trim_end_matches("local."),
+            instance: self.nonce.clone(),
+            port: self.port,
+            text: vec![
+                ("name", name.to_owned()),
+                ("n", self.nonce.clone()),
+                ("t", tag(&self.id, &self.nonce)),
+                ("pair", if pairing { "1" } else { "0" }.to_owned()),
+            ],
+        }
+    }
+
+    fn announce(&self) -> Result<()> {
+        let Some(daemon) = &self.daemon else {
+            return Ok(());
+        };
+        let text = self.card().text;
         let host = format!("tachyon-{}.local.", self.nonce);
         let info = ServiceInfo::new(SERVICE, &self.nonce, &host, "", self.port, &text[..])?
             .enable_addr_auto();
-        Ok(self.daemon.register(info)?)
+        Ok(daemon.register(info)?)
     }
 
     /// Tells other devices that this one is showing a code.
@@ -141,7 +191,7 @@ impl Nearby {
 
     /// Says goodbye, so this device disappears from the others at once.
     pub fn stop(&self) {
-        if let Ok(done) = self.daemon.shutdown() {
+        if let Some(Ok(done)) = self.daemon.as_ref().map(ServiceDaemon::shutdown) {
             let _ = done.recv_timeout(std::time::Duration::from_millis(400));
         }
     }

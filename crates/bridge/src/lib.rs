@@ -15,11 +15,11 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use tachyon_core::{
     join_pairing, new_code, printable, send, Decision, DeviceId, Found, Nearby, Offer, Peer,
     Progress, Receiver, ReceiverEvents, SendError, SendOptions, Sighting, Store, DEFAULT_PORT,
 };
-use serde::{Deserialize, Serialize};
 use tokio::{runtime::Runtime, sync::oneshot, task::AbortHandle};
 
 const PAIRING_TIME: Duration = Duration::from_secs(300);
@@ -36,18 +36,41 @@ pub struct Config {
     pub port: Option<u16>,
     /// Seconds to wait for the other person before taking everything back.
     pub wait: Option<u64>,
+    /// True if the app finds devices with the system's own service and reports them with `seen`
+    /// and `gone`. The app publishes what each `announce` event holds.
+    #[serde(default)]
+    pub own_discovery: bool,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Command {
-    Send { to: DeviceId, paths: Vec<PathBuf> },
+    Send {
+        to: DeviceId,
+        paths: Vec<PathBuf>,
+    },
     Cancel,
-    Answer { offer: u64, accept: bool },
+    Answer {
+        offer: u64,
+        accept: bool,
+    },
     ShowCode,
     HideCode,
-    Pair { at: String, code: String },
-    Forget { id: DeviceId },
+    Pair {
+        at: String,
+        code: String,
+    },
+    Forget {
+        id: DeviceId,
+    },
+    Seen {
+        key: String,
+        at: SocketAddr,
+        text: HashMap<String, String>,
+    },
+    Gone {
+        key: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -128,6 +151,13 @@ pub enum Event {
         address: Option<String>,
     },
     CodeClosed,
+    /// What to publish with the system's own discovery. Replaces the one before.
+    Announce {
+        service: &'static str,
+        instance: String,
+        port: u16,
+        text: HashMap<&'static str, String>,
+    },
     Paired {
         id: DeviceId,
         name: String,
@@ -262,6 +292,7 @@ pub struct App {
     shared: Arc<Shared>,
     receiver: Option<Arc<Receiver>>,
     nearby: Option<Arc<Nearby>>,
+    own_discovery: bool,
     name: String,
     wait: Duration,
     sending: Arc<Mutex<Option<AbortHandle>>>,
@@ -307,13 +338,19 @@ impl App {
         };
         let seen = shared.clone();
         let listening = receiver.is_some().then_some(port);
-        let nearby = Nearby::start(store.identity().id(), &name, listening, move |sighting| {
+        let on_sighting = move |sighting| {
             match sighting {
                 Sighting::Found(f) => seen.found.lock().unwrap().insert(f.key.clone(), f),
                 Sighting::Gone(key) => seen.found.lock().unwrap().remove(&key),
             };
             seen.devices();
-        });
+        };
+        let id = store.identity().id();
+        let nearby = if config.own_discovery {
+            Nearby::quiet(id, &name, port)
+        } else {
+            Nearby::start(id, &name, listening, on_sighting)
+        };
         let nearby = match nearby {
             Ok(nearby) => Some(Arc::new(nearby)),
             Err(e) => {
@@ -328,15 +365,31 @@ impl App {
             address: my_address().map(|a| a.to_string()),
         });
         shared.devices();
-        Ok(Self {
+        let app = Self {
             runtime,
             shared,
             receiver,
             nearby,
+            own_discovery: config.own_discovery,
             name,
             wait: Duration::from_secs(config.wait.unwrap_or(60)),
             sending: Arc::default(),
-        })
+        };
+        app.publish();
+        Ok(app)
+    }
+
+    /// Hands the app what to announce, if it does that itself and this device can be reached.
+    fn publish(&self) {
+        if let (true, Some(nearby), Some(_)) = (self.own_discovery, &self.nearby, &self.receiver) {
+            let card = nearby.card();
+            (self.shared.tell)(Event::Announce {
+                service: card.service,
+                instance: card.instance,
+                port: card.port,
+                text: card.text.into_iter().collect(),
+            });
+        }
     }
 
     pub fn run(&self, command: Command) {
@@ -378,6 +431,20 @@ impl App {
                 tell(Event::CodeClosed);
             }
             Command::Pair { at, code } => self.pair(at, code),
+            Command::Seen { key, at, text } => {
+                let found = Found::read(key.clone(), at, |k| text.get(k).cloned());
+                let mut all = self.shared.found.lock().unwrap();
+                match found {
+                    Some(found) => all.insert(key, found),
+                    None => all.remove(&key),
+                };
+                drop(all);
+                self.shared.devices();
+            }
+            Command::Gone { key } => {
+                self.shared.found.lock().unwrap().remove(&key);
+                self.shared.devices();
+            }
             Command::Forget { id } => {
                 if let Err(e) = self.shared.store.forget(&id) {
                     tell(Event::Trouble {
@@ -392,6 +459,7 @@ impl App {
     fn announce_pairing(&self, open: bool) {
         if let Some(nearby) = &self.nearby {
             let _ = nearby.set_pairing(open);
+            self.publish();
         }
     }
 

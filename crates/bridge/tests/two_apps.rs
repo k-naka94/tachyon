@@ -17,6 +17,7 @@ fn open(dir: &Path, name: &str, port: u16) -> (App, Receiver<Event>) {
         name: Some(name.into()),
         port: Some(port),
         wait: Some(2),
+        own_discovery: false,
     };
     let app = App::start(config, move |e| drop(tx.send(e))).unwrap();
     (app, rx)
@@ -139,4 +140,68 @@ fn find_pair_and_send() {
         _ => None,
     });
     a.stop();
+}
+
+/// An app that uses the system's discovery, as on an iPhone: it is told what to announce, and
+/// reports what it sees.
+#[test]
+fn own_discovery() {
+    let tmp = tempfile::tempdir().unwrap();
+    let start = |name: &str, port| {
+        let (tx, rx) = channel();
+        let config = Config {
+            settings: tmp.path().join(name).join("settings"),
+            folder: tmp.path().join(name).join("in"),
+            name: Some(name.into()),
+            port: Some(port),
+            wait: Some(2),
+            own_discovery: true,
+        };
+        let app = App::start(config, move |e| drop(tx.send(e))).unwrap();
+        (app, rx)
+    };
+    let (a, on_a) = start("Phone", 47935);
+    let (b, on_b) = start("Pad", 47936);
+    let announced = |rx: &Receiver<Event>, pairing: &str| {
+        until(rx, |e| match e {
+            Event::Announce { port, text, .. } if text["pair"] == pairing => Some((
+                format!("127.0.0.1:{port}").parse().unwrap(),
+                text.iter()
+                    .map(|(k, v)| (k.to_string(), v.clone()))
+                    .collect::<std::collections::HashMap<_, _>>(),
+            )),
+            _ => None,
+        })
+    };
+    let (_, text) = announced(&on_b, "0");
+    assert_eq!(text["name"], "", "the name stays private until pairing");
+    b.run(Command::ShowCode);
+    let (at, text) = announced(&on_b, "1");
+    assert_eq!(text["name"], "Pad");
+    let code = until(&on_b, |e| match e {
+        Event::Code { code, .. } => Some(code.clone()),
+        _ => None,
+    });
+    let key = "pad".to_string();
+    a.run(Command::Seen {
+        key: key.clone(),
+        at,
+        text,
+    });
+    let at = until(&on_a, |e| match e {
+        Event::Devices { others, .. } => others.first().map(|o| o.at.clone()),
+        _ => None,
+    });
+    a.run(Command::Pair { at, code });
+    until(&on_a, |e| match e {
+        Event::Devices { paired, .. } => paired.iter().any(|d| d.near).then_some(()),
+        _ => None,
+    });
+    a.run(Command::Gone { key });
+    until(&on_a, |e| match e {
+        Event::Devices { paired, .. } => paired.iter().any(|d| !d.near).then_some(()),
+        _ => None,
+    });
+    a.stop();
+    b.stop();
 }
