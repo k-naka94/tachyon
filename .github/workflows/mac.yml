@@ -3,13 +3,14 @@
 name: Mac
 on:
   workflow_dispatch:
+  workflow_call:
   push:
     branches: [main]
     paths: [apps/apple/**, apps/sounds/**, crates/**, Cargo.lock, dmg.sh, .github/workflows/mac.yml]
 permissions:
   contents: read
 concurrency:
-  group: mac
+  group: mac-${{ github.workflow }}
   cancel-in-progress: true
 jobs:
   dmg:
@@ -42,6 +43,7 @@ jobs:
   keep:
     # Puts the result in an unpublished draft release, which only the repository's owner can see.
     needs: dmg
+    if: github.workflow == 'Mac'
     runs-on: ubuntu-latest
     permissions:
       contents: write

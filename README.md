@@ -1,7 +1,9 @@
 # Tachyon
 
 Sends files, folders, photos and text straight between your own devices over the local network.
-It has an app for Linux, Mac and iPhone.
+It has an app for Linux and Mac. Android and iPhone versions are on their way.
+
+Get it from the [releases page](https://github.com/k-naka94/tachyon/releases/latest).
 
 ## Linux
 
@@ -22,7 +24,11 @@ it large, remove it, or swap it for another. Received files go to Downloads. The
 
 ## Mac
 
-Needs Xcode 16 or newer and Rust (`brew install rust`).
+Download `Tachyon.dmg`, open it and drag Tachyon into Applications. It needs macOS 14 or newer. The
+first time, macOS refuses to open it, because the app isn't signed with a paid Apple membership.
+Choose Done, then go to System Settings, Privacy & Security, and choose Open Anyway.
+
+To build it yourself instead, you need Xcode 16 or newer and Rust (`brew install rust`):
 
     sh mac.sh
 
@@ -30,6 +36,8 @@ This builds the app, puts it in Applications and opens it. Run it again to updat
 with the command-line version stay paired. Received files go to Downloads.
 
 ## iPhone
+
+This version is unfinished and hasn't been tried on an iPhone yet. To build it:
 
 Needs a Mac with Xcode, signed in to your Apple account (Xcode, Settings, Accounts), and rustup
 (`brew install rustup`). On the iPhone, turn on Developer Mode under Settings, Privacy & Security.
@@ -66,9 +74,15 @@ when the same things are sent again.
 - `crates/cli`: the command-line version.
 - `apps/linux`: the Linux app, in Qt Quick. The globe is `globe.frag`. `appimage/build.py` packs it as one file.
 - `apps/apple`: the Mac and iPhone apps, in SwiftUI. `Engine` holds the logic, tested with `sh apps/apple/Tests/run.sh`.
+- `apps/android`: the Android app, in Kotlin. Also unfinished.
 - `apps/tools`: makes the icon, the sounds and Apple's copy of the globe.
 
 Run the tests with `cargo test --workspace`. To build the Fedora app from source:
 
     sudo dnf install gcc-c++ cmake ninja-build cargo qt6-qtdeclarative-devel qt6-qtshadertools-devel
     cmake -S apps/linux -B build -G Ninja && cmake --build build
+
+## License
+
+Tachyon is free software under the [GNU General Public License, version 3](LICENSE). The open source
+parts it is built with are listed in [CREDITS.txt](CREDITS.txt).

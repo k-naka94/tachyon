@@ -1,0 +1,32 @@
+# Builds the downloads for the version in Cargo.toml and puts them in a draft release. Nothing is
+# public until the owner publishes the draft, which also creates the version's tag.
+name: Release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    uses: ./.github/workflows/linux.yml
+  mac:
+    uses: ./.github/workflows/mac.yml
+    permissions: { contents: write }
+  draft:
+    needs: [linux, mac]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: linux, path: files }
+      - uses: actions/download-artifact@v4
+        with: { name: mac, path: files }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          rm -f files/*.png
+          git archive --format=zip --prefix="tachyon-$version/" -o "files/tachyon-$version-source.zip" HEAD
+          (cd files && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Tachyon $version" --notes-file .github/release-notes.md files/*

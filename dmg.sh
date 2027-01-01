@@ -25,6 +25,9 @@ lipo "$app/Contents/MacOS/Tachyon" -verify_arch arm64 x86_64 || stop "The app is
 stage=$(mktemp -d "$build/dmg.XXXXXX")
 ditto "$app" "$stage/Tachyon.app"
 ln -s /Applications "$stage/Applications"
+mkdir "$stage/Licenses"
+cp "$root/CREDITS.txt" "$stage/Licenses/"
+[ ! -f "$root/LICENSE" ] || cp "$root/LICENSE" "$stage/Licenses/LICENSE.txt"
 hdiutil create -quiet -ov -volname Tachyon -srcfolder "$stage" -format UDZO "$build/Tachyon.dmg"
 [ -z "$sign" ] || codesign --sign "$sign" --timestamp "$build/Tachyon.dmg"
 echo "Done: $build/Tachyon.dmg"
