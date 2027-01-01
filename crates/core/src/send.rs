@@ -18,14 +18,15 @@ use tokio::{
     net::TcpStream,
     task::{block_in_place, JoinSet},
 };
-use tokio_rustls::{client::TlsStream, TlsConnector};
+use tokio_rustls::TlsConnector;
 
 use crate::{
     names::{key, numbered},
+    phone::Phones,
     proto::*,
     staging::read_at,
     tls::{self, Trust, ALPN_TRANSFER},
-    Peer, Store,
+    DeviceId, Peer, Store,
 };
 
 /// Below this, extra connections take longer to set up than they save.
@@ -133,11 +134,32 @@ pub async fn send(
         .or(peer.addr)
         .with_context(|| format!("no address is known for {}", peer.name))?;
     let config = tls::client(store.identity(), Trust::Only(peer.id), ALPN_TRANSFER)?;
-    let link = Link {
+    let link = Link::Direct {
         addr,
         connector: TlsConnector::from(config),
     };
+    carry(link, parcel, options, report).await
+}
 
+/// Sends to a phone that has the web app open.
+pub async fn send_to_phone(
+    phones: &Arc<Phones>,
+    id: DeviceId,
+    paths: &[PathBuf],
+    options: SendOptions,
+    report: impl Fn(Progress) + Send + Sync + 'static,
+) -> Result<(), SendError> {
+    let report: Report = Arc::new(report);
+    let parcel = Arc::new(block_in_place(|| scan(paths, &report))?);
+    carry(Link::Phone(phones.clone(), id), parcel, options, report).await
+}
+
+async fn carry(
+    link: Link,
+    parcel: Arc<Parcel>,
+    options: SendOptions,
+    report: Report,
+) -> Result<(), SendError> {
     let mut accepted = false;
     let mut best = 0;
     let mut last_progress = Instant::now();
@@ -168,21 +190,33 @@ pub async fn send(
 }
 
 #[derive(Clone)]
-struct Link {
-    addr: SocketAddr,
-    connector: TlsConnector,
+enum Link {
+    Direct {
+        addr: SocketAddr,
+        connector: TlsConnector,
+    },
+    Phone(Arc<Phones>, DeviceId),
 }
 
 impl Link {
-    async fn open(&self) -> Result<TlsStream<TcpStream>> {
-        let addr = self.addr;
+    async fn open(&self) -> Result<Box<dyn Wire>> {
+        let (addr, connector) = match self {
+            Self::Direct { addr, connector } => (*addr, connector),
+            Self::Phone(phones, id) => {
+                let stream = tokio::time::timeout(CONNECT, phones.open(id)).await;
+                return Ok(Box::new(
+                    stream.context("Tachyon isn't open on the phone")??,
+                ));
+            }
+        };
         let tcp = timed(CONNECT, TcpStream::connect(addr))
             .await
             .with_context(|| format!("could not reach {addr}"))?;
         tune(&tcp)?;
-        timed(CONNECT, self.connector.connect(tls::server_name(), tcp))
+        let stream = timed(CONNECT, connector.connect(tls::server_name(), tcp))
             .await
-            .context("the device at that address isn't the one you paired")
+            .context("the device at that address isn't the one you paired")?;
+        Ok(Box::new(stream))
     }
 }
 
@@ -263,7 +297,7 @@ async fn attempt(
 
     // Dropping this stops the extra connections if the main one fails.
     let mut extra = JoinSet::new();
-    if left * CHUNK >= WORTH_EXTRA {
+    if matches!(link, Link::Direct { .. }) && left * CHUNK >= WORTH_EXTRA {
         for _ in 1..options.connections {
             let (link, work) = (link.clone(), work.clone());
             extra.spawn(async move {
@@ -316,7 +350,7 @@ impl Work {
         Some(chunk)
     }
 
-    async fn run(&self, stream: &mut TlsStream<TcpStream>) -> Result<()> {
+    async fn run(&self, stream: &mut impl Wire) -> Result<()> {
         // Groups small files into fewer packets.
         let mut out = BufWriter::with_capacity(256 * 1024, stream);
         let mut buf = Vec::new();

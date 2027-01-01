@@ -11,6 +11,28 @@ struct Pairing: View {
     private var ready: Bool { !model.joining && !at.isEmpty && typed.count > 11 }
 
     var body: some View {
+        Group { if model.invite.isEmpty { codes } else { phone } }
+            .foregroundStyle(.white)
+            .padding(22)
+            .onAppear(perform: choose)
+            .onChange(of: model.strangers) { choose() }
+    }
+
+    private var phone: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Pair an iPhone").font(.system(size: 21, weight: .semibold))
+                Spacer()
+                Button { model.pairing = false } label: { Image(systemName: "xmark") }.buttonStyle(RoundGlass()).accessibilityLabel("Close")
+            }
+            quiet("Point the iPhone's camera at this code and open it in Safari. The iPhone has to be on the same network, with iOS 26.4 or newer.")
+            Squares(rows: model.invite).frame(width: 260, height: 260).frame(maxWidth: .infinity)
+            quiet("Works for 15 minutes, for one iPhone.")
+            Button("Back") { model.endInvite() }.buttonStyle(Glass()).frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    private var codes: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Pair a device").font(.system(size: 21, weight: .semibold))
@@ -21,7 +43,12 @@ struct Pairing: View {
 
             heading("Show a code here")
             if model.code.isEmpty {
-                Button("Show code") { model.showCode() }.buttonStyle(Glass())
+                HStack(spacing: 8) {
+                    Button("Show code") { model.showCode() }.buttonStyle(Glass())
+                    #if os(macOS)
+                    Button("iPhone") { model.invitePhone() }.buttonStyle(Glass())
+                    #endif
+                }
             } else {
                 HStack(spacing: 12) {
                     Text(verbatim: model.code).font(.system(size: 28, weight: .bold, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.6).textSelection(.enabled)
@@ -57,10 +84,6 @@ struct Pairing: View {
                 Button(model.joining ? "Pairing" : "Pair", action: go).buttonStyle(Glass(main: true)).disabled(!ready)
             }
         }
-        .foregroundStyle(.white)
-        .padding(22)
-        .onAppear(perform: choose)
-        .onChange(of: model.strangers) { choose() }
     }
 
     private func go() { if ready { model.join(at: at, code: typed) } }
@@ -79,5 +102,23 @@ struct Pairing: View {
             .padding(.horizontal, 12).frame(height: 44)
             .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.2), lineWidth: 1))
+    }
+}
+
+/// A code for a camera to scan, with its quiet white edge.
+private struct Squares: View {
+    let rows: [String]
+    var body: some View {
+        Canvas { context, size in
+            let dot = (size.width / CGFloat(rows.count + 8)).rounded(.down)
+            let edge = (size.width - dot * CGFloat(rows.count)) / 2
+            var dark = Path()
+            for (y, row) in rows.enumerated() {
+                for (x, c) in row.enumerated() where c == "1" { dark.addRect(CGRect(x: edge + CGFloat(x) * dot, y: edge + CGFloat(y) * dot, width: dot, height: dot)) }
+            }
+            context.fill(dark, with: .color(Color(hex: 0x0b0714)))
+        }
+        .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityLabel("Code for the iPhone to scan")
     }
 }

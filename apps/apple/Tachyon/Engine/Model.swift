@@ -40,6 +40,8 @@ final class Model {
 
     var pairing = false { didSet { if !pairing { endPairing() } } }
     private(set) var code = ""
+    /// The code an iPhone scans, one text per row, with 1 for dark.
+    private(set) var invite: [String] = []
     private(set) var address = ""
     private(set) var problem = ""
     private(set) var joining = false
@@ -160,6 +162,11 @@ final class Model {
 
     // MARK: pairing
 
+    func invitePhone() { problem = ""; core?.run(["do": "invite_phone"]) }
+    func endInvite() {
+        if !invite.isEmpty { core?.run(["do": "end_invite"]) }
+        invite = []
+    }
     func showCode() { problem = ""; core?.run(["do": "show_code"]) }
     func join(at: String, code: String) {
         guard !joining else { return }
@@ -171,6 +178,7 @@ final class Model {
 
     private func endPairing() {
         if !code.isEmpty { core?.run(["do": "hide_code"]) }
+        endInvite()
         code = ""
         problem = ""
         joining = false
@@ -370,6 +378,7 @@ final class Model {
                 self.say("The transfer from \(e.from) stopped. It carries on if they send it again.", briefly: false)
             }
         case "code": code = e.code; address = e.address; after(Double(e.seconds), "code") { [weak self] in self?.endPairing() }
+        case "invite": invite = e.rows; after(Double(e.seconds), "invite") { [weak self] in self?.endInvite() }
         case "code_closed": code = ""
         case "paired":
             pairing = false

@@ -43,6 +43,8 @@ void Link::start() {
         {"settings", settings()},
         {"folder", env("TACHYON_FOLDER", QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))},
     };
+    o["phones"] = true;
+    if (qEnvironmentVariableIsSet("TACHYON_SITE")) o["site"] = qEnvironmentVariable("TACHYON_SITE"); // For tests.
     if (qEnvironmentVariableIsSet("TACHYON_NAME")) o["name"] = qEnvironmentVariable("TACHYON_NAME");
     if (qEnvironmentVariableIsSet("TACHYON_PORT")) o["port"] = qEnvironmentVariableIntValue("TACHYON_PORT");
     if (qEnvironmentVariableIsSet("TACHYON_WAIT")) o["wait"] = qEnvironmentVariableIntValue("TACHYON_WAIT");

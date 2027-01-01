@@ -23,6 +23,10 @@ pub const END: u64 = u64::MAX;
 
 pub type TransferId = [u8; 32];
 
+/// Anything a transfer can travel over.
+pub trait Wire: AsyncRead + AsyncWrite + Unpin + Send + Sync {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + Sync> Wire for T {}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Hello {
     /// Offers a transfer. `attempt` stays the same when the sender reconnects.

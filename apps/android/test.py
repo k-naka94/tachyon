@@ -49,6 +49,19 @@ def tap(pattern, seconds=120):
     shell(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
 
 
+def write(field, text):
+    """Types into a field and checks it, because a slow emulator can lose keys."""
+    tap(field)
+    for pause in (0.3, 0.8, 1.5):
+        time.sleep(2)
+        for letter in text: shell(f"input text {letter}"); time.sleep(pause)
+        time.sleep(2)
+        if any(v.get("text") == text for v in views()): return
+        print("typed it wrong, trying again", flush=True)
+        shell("input keyevent 123 " + "67 " * 40)
+    shot("failed"); raise SystemExit(f"could not type into {field}")
+
+
 def ok(what): print("ok  " + what, flush=True)
 def digest(data): return hashlib.sha256(data).hexdigest()
 def start(): shell(f"am start -W -n {APP}/.Main")
@@ -70,7 +83,7 @@ for _ in range(60):
     if found: code = found[1]; break
 if not code: raise SystemExit("no code: " + (home / "receive.log").read_text())
 tap("Pair a device"); find("Show a code here"); time.sleep(4); shot("pairing")
-tap("192.168.1.20"); shell("input text 10.0.2.2"); tap("Code"); shell(f"input text {code}"); shell("input keyevent 111", check=False)
+write("192.168.1.20", "10.0.2.2"); write("Code", code); shell("input keyevent 111", check=False)
 time.sleep(1)
 if not any(v.get("text") == "Pair" for v in views()): start()
 tap("Pair"); find(r"Send to .*"); ok("pairs with a code")

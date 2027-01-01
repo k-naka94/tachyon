@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -19,13 +19,15 @@ use anyhow::{Context, Result};
 use pace::{Beat, Pace};
 use serde::{Deserialize, Serialize};
 use tachyon_core::{
-    join_pairing, new_code, printable, send, Decision, DeviceId, Found, Nearby, Offer, Peer,
-    Progress, Receiver, ReceiverEvents, SendError, SendOptions, Sighting, Store, DEFAULT_PORT,
-    LOST, REPLACED,
+    join_pairing, new_code, printable, send, send_to_phone, Decision, DeviceId, Found, Nearby,
+    Offer, Peer, Phone, PhoneEvents, Phones, Progress, Receiver, ReceiverEvents, SendError,
+    SendOptions, Sighting, Store, DEFAULT_PORT, LOST, REPLACED, SITE,
 };
 use tokio::{runtime::Runtime, sync::oneshot, task::AbortHandle};
 
 const PAIRING_TIME: Duration = Duration::from_secs(300);
+/// Longer, because the web app is put on the home screen in between.
+const PHONE_TIME: Duration = Duration::from_secs(900);
 /// Progress is shown this often at most.
 const TICK: Duration = Duration::from_millis(60);
 
@@ -43,6 +45,11 @@ pub struct Config {
     /// and `gone`. The app publishes what each `announce` event holds.
     #[serde(default)]
     pub own_discovery: bool,
+    /// True if phones may use the web app with this device.
+    #[serde(default)]
+    pub phones: bool,
+    /// Where the web app's page comes from. Only tests change it.
+    pub site: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +66,9 @@ pub enum Command {
     },
     ShowCode,
     HideCode,
+    /// Shows a code for a phone's camera.
+    InvitePhone,
+    EndInvite,
     Pair {
         at: String,
         code: String,
@@ -81,6 +91,8 @@ pub struct Device {
     pub id: DeviceId,
     pub name: String,
     pub near: bool,
+    /// Uses the web app, so it can only be reached while that is open.
+    pub phone: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -166,6 +178,12 @@ pub enum Event {
         address: Option<String>,
     },
     CodeClosed,
+    /// An address for the phone's camera, and the picture to show: rows of 0 and 1, where 1 is dark.
+    Invite {
+        link: String,
+        rows: Vec<String>,
+        seconds: u64,
+    },
     /// What to publish with the system's own discovery. Replaces the one before.
     Announce {
         service: &'static str,
@@ -188,6 +206,7 @@ struct Shared {
     tell: Tell,
     store: Arc<Store>,
     found: Mutex<HashMap<String, Found>>,
+    phones: OnceLock<Arc<Phones>>,
     offers: Mutex<HashMap<u64, (DeviceId, oneshot::Sender<Decision>)>>,
     next_offer: AtomicU64,
     shown: Mutex<Option<Instant>>,
@@ -200,14 +219,23 @@ impl Shared {
     fn devices(&self) {
         let found = self.found.lock().unwrap();
         let peers = self.store.peers().unwrap_or_default();
-        let paired = peers
+        let mut paired: Vec<_> = peers
             .iter()
             .map(|p| Device {
                 id: p.id,
                 name: p.name.clone(),
                 near: found.values().any(|f| f.is(&p.id)),
+                phone: false,
             })
             .collect();
+        if let Some(phones) = self.phones.get() {
+            paired.extend(phones.all().into_iter().map(|p| Device {
+                near: phones.is_here(&p.id),
+                id: p.id,
+                name: p.name,
+                phone: true,
+            }));
+        }
         let mut others: Vec<_> = found
             .values()
             .filter(|f| f.pairing && !peers.iter().any(|p| f.is(&p.id)))
@@ -239,6 +267,22 @@ impl Shared {
 }
 
 struct Window(Arc<Shared>);
+
+impl PhoneEvents for Window {
+    fn changed(&self) {
+        self.0.devices();
+    }
+
+    fn paired(&self, phone: &Phone) {
+        let (id, name) = (phone.id, phone.name.clone());
+        (self.0.tell)(Event::Paired { id, name });
+        self.0.devices();
+    }
+
+    fn trouble(&self, text: String) {
+        (self.0.tell)(Event::Trouble { text });
+    }
+}
 
 impl ReceiverEvents for Window {
     fn offer(&self, offer: Offer, answer: oneshot::Sender<Decision>) {
@@ -346,6 +390,7 @@ impl App {
             tell: Arc::new(tell),
             store: store.clone(),
             found: Mutex::default(),
+            phones: OnceLock::new(),
             offers: Mutex::default(),
             next_offer: AtomicU64::new(0),
             shown: Mutex::default(),
@@ -375,6 +420,14 @@ impl App {
                 None
             }
         };
+        if let (true, Some(receiver)) = (config.phones, &receiver) {
+            let _in = runtime.enter();
+            let site = config.site.unwrap_or_else(|| SITE.into());
+            let window = Arc::new(Window(shared.clone()));
+            let (store, receiver) = (store.clone(), receiver.clone());
+            let phones = Phones::start(store, receiver, (name.clone(), host()), site, port, window);
+            let _ = shared.phones.set(phones);
+        }
         let seen = shared.clone();
         let listening = receiver.is_some().then_some(port);
         let on_sighting = move |sighting| {
@@ -491,6 +544,18 @@ impl App {
                 self.announce_pairing(false);
                 tell(Event::CodeClosed);
             }
+            Command::InvitePhone => {
+                if let Err(e) = self.invite_phone() {
+                    tell(Event::NotPaired {
+                        text: sentence(&format!("{e:#}")),
+                    });
+                }
+            }
+            Command::EndInvite => {
+                if let Some(phones) = self.shared.phones.get() {
+                    phones.end_invite();
+                }
+            }
             Command::Pair { at, code } => self.pair(at, code),
             Command::Seen { key, at, text } => {
                 let found = Found::read(key.clone(), at, |k| text.get(k).cloned());
@@ -507,7 +572,12 @@ impl App {
                 self.shared.devices();
             }
             Command::Forget { id } => {
-                if let Err(e) = self.shared.store.forget(&id) {
+                let phone = self.shared.phones.get().filter(|p| p.get(&id).is_some());
+                let forgotten = match phone {
+                    Some(phones) => phones.forget(&id),
+                    None => self.shared.store.forget(&id),
+                };
+                if let Err(e) = forgotten {
                     tell(Event::Trouble {
                         text: format!("{e:#}"),
                     });
@@ -522,6 +592,25 @@ impl App {
             let _ = nearby.set_pairing(open);
             self.publish();
         }
+    }
+
+    fn invite_phone(&self) -> Result<()> {
+        let phones = self.shared.phones.get();
+        let phones = phones.context("this device isn't listening")?;
+        let at = my_address().context("this device isn't on a network")?;
+        let link = phones.invite(at, PHONE_TIME)?;
+        let code = qrcode::QrCode::with_error_correction_level(&link, qrcode::EcLevel::M)?;
+        let colors = code.to_colors();
+        let row = |row: &[qrcode::Color]| {
+            let dot = |c: &qrcode::Color| c.select('1', '0');
+            row.iter().map(dot).collect()
+        };
+        (self.shared.tell)(Event::Invite {
+            link,
+            rows: colors.chunks(code.width()).map(row).collect(),
+            seconds: PHONE_TIME.as_secs(),
+        });
+        Ok(())
     }
 
     fn show_code(&self) -> Result<()> {
@@ -583,6 +672,9 @@ impl App {
     }
 
     pub fn stop(self) {
+        if let Some(phones) = self.shared.phones.get() {
+            phones.stop();
+        }
         if let Some(nearby) = &self.nearby {
             nearby.stop();
         }
@@ -596,10 +688,12 @@ async fn deliver(
     paths: &[PathBuf],
     wait: Duration,
 ) -> Result<(), (&'static str, String)> {
-    let peer = shared
-        .store
-        .peer(&to)
-        .ok_or(("failed", "That device isn't paired any more.".to_owned()))?;
+    let phone = shared.phones.get().filter(|p| p.get(&to).is_some());
+    let name = match phone {
+        Some(phones) => phones.get(&to).map(|p| p.name),
+        None => shared.store.peer(&to).map(|p| p.name),
+    };
+    let name = name.ok_or(("failed", "That device isn't paired any more.".to_owned()))?;
     let options = SendOptions {
         addr: shared.where_is(&to),
         ..SendOptions::default()
@@ -655,20 +749,26 @@ async fn deliver(
         }
     };
     let result = tokio::select! {
-        result = send(&shared.store, &peer, paths, options, report) => result,
+        result = async {
+            match (phone, shared.store.peer(&to)) {
+                (Some(phones), _) => send_to_phone(phones, to, paths, options, report).await,
+                (None, Some(peer)) => send(&shared.store, &peer, paths, options, report).await,
+                (None, None) => Err(anyhow::anyhow!("that device isn't paired any more").into()),
+            }
+        } => result,
         _ = patience => {
-            let text = format!("{} didn't answer. Everything is back.", peer.name);
+            let text = format!("{} didn't answer. Everything is back.", name);
             return Err(("no_answer", text));
         }
     };
     result.map_err(|e| match e {
         SendError::Declined => (
             "declined",
-            format!("{} declined. Everything is back.", peer.name),
+            format!("{} declined. Everything is back.", name),
         ),
         SendError::NoSpace { .. } => (
             "no_space",
-            format!("{} doesn't have enough free space.", peer.name),
+            format!("{} doesn't have enough free space.", name),
         ),
         SendError::Changed => (
             "changed",
@@ -678,7 +778,7 @@ async fn deliver(
             "lost",
             format!(
                 "Couldn't get back to {}. Everything is back. Send it again to carry on from there.",
-                peer.name
+                name
             ),
         ),
         SendError::Other(e) => ("failed", sentence(&format!("{e:#}"))),
@@ -709,6 +809,13 @@ fn my_address() -> Option<IpAddr> {
     socket.connect("192.0.2.1:9").ok()?;
     let ip = socket.local_addr().ok()?.ip();
     (!ip.is_unspecified()).then_some(ip)
+}
+
+/// The name other devices can look this one up by.
+fn host() -> Option<String> {
+    let name = my_name();
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    name.chars().all(plain).then(|| format!("{name}.local"))
 }
 
 fn my_name() -> String {

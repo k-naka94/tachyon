@@ -61,15 +61,15 @@ echo "Installed. Open Tachyon from your app menu."
 
 # Sending works without this. Receiving needs the firewall to let other devices in.
 if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-    if ! firewall-cmd --query-port=47810/tcp >/dev/null 2>&1; then
+    if ! firewall-cmd --query-port=47810/tcp >/dev/null 2>&1 || ! firewall-cmd --query-port=47810/udp >/dev/null 2>&1; then
         echo
-        echo "To receive files, Fedora's firewall has to allow TCP port 47810,"
+        echo "To receive files, Fedora's firewall has to allow port 47810 (TCP, and UDP for iPhones),"
         printf "and mDNS so devices can find each other. Allow both now? (y/n) "
         read -r answer || answer=n
         case "$answer" in
             y|Y|yes)
                 for keep in "" "--permanent"; do
-                    sudo firewall-cmd $keep --add-port=47810/tcp --add-service=mdns >/dev/null
+                    sudo firewall-cmd $keep --add-port=47810/tcp --add-port=47810/udp --add-service=mdns >/dev/null
                 done
                 echo "Done." ;;
             *) echo "Skipped. Run this again any time to do it." ;;

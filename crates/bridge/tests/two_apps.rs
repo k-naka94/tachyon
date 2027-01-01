@@ -18,6 +18,8 @@ fn open(dir: &Path, name: &str, port: u16) -> (App, Receiver<Event>) {
         port: Some(port),
         wait: Some(2),
         own_discovery: false,
+        phones: false,
+        site: None,
     };
     let app = App::start(config, move |e| drop(tx.send(e))).unwrap();
     (app, rx)
@@ -156,6 +158,8 @@ fn own_discovery() {
             port: Some(port),
             wait: Some(2),
             own_discovery: true,
+            phones: false,
+            site: None,
         };
         let app = App::start(config, move |e| drop(tx.send(e))).unwrap();
         (app, rx)

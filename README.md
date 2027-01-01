@@ -9,7 +9,8 @@ Get it from the [releases page](https://github.com/k-naka94/tachyon/releases/lat
 
 Download `Tachyon-x86_64.AppImage`, allow it to run (in its Properties, or with `chmod +x`) and open
 it. It needs a 64-bit system from about 2022 or newer. On KDE it uses the desktop's own frosted glass.
-To receive files, your firewall has to allow TCP port 47810, and mDNS so devices can find each other.
+To receive files, your firewall has to allow port 47810 (TCP, and UDP for iPhones), and mDNS so
+devices can find each other.
 
 To put it in the app menu on Fedora KDE instead, run this in the full package. It also offers to set
 up the firewall:
@@ -62,8 +63,11 @@ when the same things are sent again.
 - If the connection drops, the app says so and carries on by itself when it is back.
 - Files are saved only inside the chosen folder. They never replace a file you have, and the
   app never opens a received file.
-- There is no website, account, cloud service or tracking. It listens on TCP port 47810,
-  and only while it is open.
+- There is no account, cloud service or tracking. It listens on TCP port 47810, and only while
+  it is open. UDP port 47810 is open only while an iPhone is paired or being paired.
+- An iPhone uses a web page, which talks straight to your computer. The website only hands out
+  the page and never sees your files. The code you scan carries the computer's fingerprint and a
+  word that works once. After that, the iPhone proves itself with a key that can't be copied off it.
 - To be found, a device announces a random number on the local network, with a tag that only its
   paired devices recognise. It shows its name only while a pairing code is open. Finding a device doesn't mean trusting it: the key is checked every time.
 
@@ -75,6 +79,7 @@ when the same things are sent again.
 - `apps/linux`: the Linux app, in Qt Quick. The globe is `globe.frag`. `appimage/build.py` packs it as one file.
 - `apps/apple`: the Mac and iPhone apps, in SwiftUI. `Engine` holds the logic, tested with `sh apps/apple/Tests/run.sh`.
 - `apps/android`: the Android app, in Kotlin. Also unfinished.
+- `apps/web`: the iPhone home screen version, in plain JavaScript. `sh apps/web/build.sh` puts it together.
 - `apps/tools`: makes the icon, the sounds and Apple's copy of the globe.
 
 Run the tests with `cargo test --workspace`. To build the Fedora app from source:

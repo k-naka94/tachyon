@@ -93,7 +93,7 @@ pub struct Receiver {
     dest: PathBuf,
     name: String,
     listener: TcpListener,
-    events: Arc<dyn ReceiverEvents>,
+    pub(crate) events: Arc<dyn ReceiverEvents>,
     pairing: Mutex<Option<Pairing>>,
     slots: Mutex<HashMap<Key, Slot>>,
     active: Mutex<HashMap<Key, Arc<Active>>>,
@@ -246,7 +246,7 @@ impl Receiver {
 
         match read_frame(&mut stream, IDLE).await? {
             Hello::Offer { attempt, entries } => {
-                let result = self.offer(&mut stream, &peer, attempt, entries).await;
+                let result = self.offer(&mut stream, &peer, attempt, entries, true).await;
                 if let Err(e) = &result {
                     self.events
                         .interrupted(&peer, &printable(&format!("{e:#}")));
@@ -259,7 +259,7 @@ impl Receiver {
                 let _slot = active.extra.clone().try_acquire_owned()?;
                 let gate = self.slot((id, transfer)).gate;
                 let _using = gate.try_read_owned()?;
-                self.chunks(&mut stream, &active, &peer).await?;
+                self.chunks(&mut stream, &active, &peer, true).await?;
                 write_frame(&mut stream, &Saved).await?;
                 let _ = stream.shutdown().await;
                 Ok(())
@@ -292,12 +292,15 @@ impl Receiver {
         Ok((write.downgrade(), slot.stop.subscribe()))
     }
 
-    async fn offer(
+    /// `hashed` is false for phones, whose browsers can't make these checksums. Their
+    /// connection already refuses anything altered on the way.
+    pub(crate) async fn offer(
         &self,
-        stream: &mut TlsStream<TcpStream>,
+        stream: &mut impl Wire,
         peer: &Peer,
         attempt: [u8; 16],
         count: u32,
+        hashed: bool,
     ) -> Result<()> {
         let entries = read_list(stream, count as usize).await?;
         let layout = Layout::new(&entries)?;
@@ -377,7 +380,7 @@ impl Receiver {
             write_frame(stream, &list).await?;
         }
 
-        self.chunks(stream, &active, peer).await?;
+        self.chunks(stream, &active, peer, hashed).await?;
         match read_frame(stream, IDLE).await? {
             Finish::Changed => {
                 // Nothing may be using the files when they are removed.
@@ -413,7 +416,7 @@ impl Receiver {
     }
 
     /// Waits for the person, or for the sender to give up.
-    async fn ask(&self, stream: &mut TlsStream<TcpStream>, offer: Offer) -> Result<Decision> {
+    async fn ask(&self, stream: &mut impl Wire, offer: Offer) -> Result<Decision> {
         let from = offer.from.clone();
         let (answer, wait) = oneshot::channel();
         self.events.offer(offer, answer);
@@ -432,14 +435,16 @@ impl Receiver {
     /// Saves chunks from one connection until it says it has no more.
     async fn chunks(
         &self,
-        stream: &mut TlsStream<TcpStream>,
+        stream: &mut impl Wire,
         active: &Active,
         peer: &Peer,
+        hashed: bool,
     ) -> Result<()> {
         let mut stop = active.stop.clone();
         let staging = &active.staging;
         let mut writer = Writer::default();
-        let mut buf = vec![0; CHUNK as usize + 32];
+        let hash_len = if hashed { 32 } else { 0 };
+        let mut buf = vec![0; CHUNK as usize + hash_len];
         loop {
             let next = async {
                 let chunk = timed(IDLE, stream.read_u64_le()).await?;
@@ -448,7 +453,7 @@ impl Receiver {
                 }
                 // The length comes from the accepted list, never from the sender.
                 let spot = staging.layout.spot(chunk).context("no such chunk")?;
-                timed(IDLE, stream.read_exact(&mut buf[..spot.len + 32])).await?;
+                timed(IDLE, stream.read_exact(&mut buf[..spot.len + hash_len])).await?;
                 anyhow::Ok(Some((chunk, spot.len)))
             };
             let next = tokio::select! {
@@ -458,10 +463,13 @@ impl Receiver {
             let Some((chunk, len)) = next else {
                 return Ok(());
             };
-            let (data, hash) = buf[..len + 32].split_at(len);
+            let (data, hash) = buf[..len + hash_len].split_at(len);
             block_in_place(|| {
                 let got = blake3::hash(data);
-                ensure!(got.as_bytes() == hash, "a piece of a file arrived damaged");
+                ensure!(
+                    !hashed || got.as_bytes() == hash,
+                    "a piece of a file arrived damaged"
+                );
                 staging.write(&mut writer, chunk, data, &got)
             })?;
             active.arrived.notify_one();
@@ -491,7 +499,7 @@ impl Drop for Cleanup<'_> {
     }
 }
 
-async fn read_list(stream: &mut TlsStream<TcpStream>, count: usize) -> Result<Vec<Entry>> {
+async fn read_list(stream: &mut impl Wire, count: usize) -> Result<Vec<Entry>> {
     ensure!((1..=MAX_ENTRIES).contains(&count), "too many files at once");
     let mut entries: Vec<Entry> = Vec::new();
     let mut bytes = 0;

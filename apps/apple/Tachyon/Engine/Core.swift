@@ -20,14 +20,14 @@ struct Event: Decodable, Sendable {
     var seconds = 0, count = 0, files = 0, topLevel = 0, port = 0
     var offer: UInt64 = 0, done: UInt64 = 0, total: UInt64 = 0, bytes: UInt64 = 0
     var speed: UInt64 = 0, pull = 0.0, rise = 0.0
-    var names: [String] = [], places: [String] = []
+    var names: [String] = [], rows: [String] = [], places: [String] = []
     var paired: [Device] = [], others: [Stranger] = []
     var service = "", instance = "", record: [String: String] = [:]
 
     private enum Key: String, CodingKey {
         case kind = "is", topLevel = "top_level"
         case id, name, from, text, folder, code, address, why, seconds, count, files, port
-        case offer, done, total, bytes, names, places, paired, others, service, instance, speed, pull, rise
+        case offer, done, total, bytes, names, rows, places, paired, others, service, instance, speed, pull, rise
     }
 
     init(from decoder: Decoder) throws {
@@ -37,7 +37,7 @@ struct Event: Decodable, Sendable {
         read(.id, &id); read(.name, &name); read(.from, &from); read(.text, &text); read(.folder, &folder)
         read(.code, &code); read(.address, &address); read(.why, &why); read(.seconds, &seconds); read(.count, &count)
         read(.files, &files); read(.topLevel, &topLevel); read(.port, &port); read(.offer, &offer); read(.done, &done)
-        read(.total, &total); read(.bytes, &bytes); read(.names, &names); read(.places, &places); read(.paired, &paired)
+        read(.total, &total); read(.bytes, &bytes); read(.names, &names); read(.rows, &rows); read(.places, &places); read(.paired, &paired)
         read(.others, &others); read(.service, &service); read(.instance, &instance); read(.text, &record)
         read(.speed, &speed); read(.pull, &pull); read(.rise, &rise)
     }
@@ -57,6 +57,9 @@ final class Core: @unchecked Sendable {
     init?(settings: URL, folder: URL, name: String, port: Int? = nil, wait: Int? = nil, hear: @escaping @Sendable (Event) -> Void) {
         ear = Unmanaged.passRetained(Ear(hear))
         var config: [String: Any] = ["settings": settings.path, "folder": folder.path, "name": name, "own_discovery": true]
+        #if os(macOS)
+        config["phones"] = true
+        #endif
         if let port { config["port"] = port }
         if let wait { config["wait"] = wait }
         app = tachyon_start(Self.text(config), { context, text in

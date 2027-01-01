@@ -140,10 +140,11 @@ Window {
                 win.dropped(e.from); gaveUp.from = e.from; gaveUp.restart()
                 break
             case "code": pair.code = e.code; pair.address = e.address || ""; codeEnds.interval = e.seconds * 1000; codeEnds.restart(); break
+            case "invite": pair.rows = e.rows; inviteEnds.interval = e.seconds * 1000; inviteEnds.restart(); break
             case "code_closed": pair.code = ""; break
             case "paired":
                 if (pair.code) link.run({ do: "hide_code" })
-                pair.code = ""; pair.visible = false; win.to = e.id; win.note = "Paired with " + e.name + "."; quiet.restart()
+                pair.code = ""; pair.rows = []; pair.visible = false; win.to = e.id; win.note = "Paired with " + e.name + "."; quiet.restart()
                 break
             case "not_paired": pair.busy = false; pair.problem = e.text; break
             }
@@ -174,6 +175,7 @@ Window {
     }
     Timer { id: sentNote; interval: 3200; onTriggered: win.sentTo = "" }
     Timer { id: codeEnds; onTriggered: if (pair.code) link.run({ do: "hide_code" }) }
+    Timer { id: inviteEnds; onTriggered: pair.endInvite() }
     Timer { interval: 1000; repeat: true; running: win.left > 1 && stage.phase === "flight" && stage.answer === ""; onTriggered: win.left-- }
 
     // The blur has to be asked for once the window is really on screen.
@@ -233,7 +235,7 @@ Window {
                 }
             }
         }
-        PairCard { id: pair; objectName: "pair"; visible: false; anchors.centerIn: stage; z: 800; onClosed: visible = false; onVisibleChanged: if (!visible && code) link.run({ do: "hide_code" }) }
+        PairCard { id: pair; objectName: "pair"; visible: false; anchors.centerIn: stage; z: 800; onClosed: visible = false; onVisibleChanged: if (!visible) { if (code) link.run({ do: "hide_code" }); endInvite() } }
 
         Preview {
             id: preview

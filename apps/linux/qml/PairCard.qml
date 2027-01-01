@@ -7,18 +7,59 @@ Card {
     property string address: ""
     property string problem: ""
     property bool busy: false
+    // The code an iPhone scans, one text per row, with 1 for dark.
+    property var rows: []
+    readonly property bool phone: rows.length > 0
+    function endInvite() { if (phone) { rows = []; link.run({ do: "end_invite" }) } }
     signal closed()
     width: 440
-    height: column.implicitHeight + 44
+    height: (phone ? scan : column).implicitHeight + 44
+
+    Column {
+        id: scan
+        objectName: "scan"
+        visible: card.phone
+        x: 22; y: 22; width: parent.width - 44; spacing: 14
+        Text { text: "Pair an iPhone"; color: "#ffffff"; font.pixelSize: 21; font.weight: Font.DemiBold }
+        Text { width: parent.width; wrapMode: Text.Wrap; color: "#cfc8dd"; font.pixelSize: 14; lineHeight: 1.25; text: "Point the iPhone's camera at this code and open it in Safari. The iPhone has to be on the same network, with iOS 26.4 or newer." }
+        Rectangle {
+            id: paper
+            // Whole pixels per square, so the code is perfectly sharp.
+            readonly property int count: card.rows.length + 8
+            readonly property real dot: Math.max(1, Math.floor(260 * Screen.devicePixelRatio / count)) / Screen.devicePixelRatio
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: dot * count; height: width; radius: 10; color: "#ffffff"
+            Canvas {
+                anchors.fill: parent; anchors.margins: paper.dot * 4
+                property var rows: card.rows
+                onRowsChanged: requestPaint()
+                onPaint: {
+                    const c = getContext("2d"), d = paper.dot; c.clearRect(0, 0, width, height); c.fillStyle = "#0b0714"
+                    rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) if (r[x] === "1") c.fillRect(x * d, y * d, d, d) })
+                }
+            }
+        }
+        Text { width: parent.width; wrapMode: Text.Wrap; color: "#cfc8dd"; font.pixelSize: 13; lineHeight: 1.2; text: "Works for 15 minutes, for one iPhone. If it can't connect, allow UDP port 47810 in this computer's firewall." }
+        Row {
+            anchors.right: parent.right; spacing: 8
+            PushButton { text: "Back"; onClicked: card.endInvite() }
+            PushButton { text: "Close"; onClicked: card.closed() }
+        }
+    }
 
     Column {
         id: column
+        visible: !card.phone
         x: 22; y: 22; width: parent.width - 44; spacing: 14
         Text { text: "Pair a device"; color: "#ffffff"; font.pixelSize: 21; font.weight: Font.DemiBold }
         Text { width: parent.width; wrapMode: Text.Wrap; color: "#cfc8dd"; font.pixelSize: 14; lineHeight: 1.25; text: "Show a code on one device and type it on the other. You only do this once." }
 
         Text { topPadding: 4; text: "Show a code here"; color: "#ffffff"; font.pixelSize: 15; font.weight: Font.DemiBold }
-        PushButton { visible: !card.code; text: "Show code"; onClicked: { card.problem = ""; link.run({ do: "show_code" }) } }
+        Row {
+            visible: !card.code; spacing: 8
+            PushButton { text: "Show code"; onClicked: { card.problem = ""; link.run({ do: "show_code" }) } }
+            PushButton { objectName: "iphone"; text: "iPhone"; onClicked: { card.problem = ""; link.run({ do: "invite_phone" }) } }
+        }
         Column {
             visible: !!card.code; width: parent.width; spacing: 6
             Row {

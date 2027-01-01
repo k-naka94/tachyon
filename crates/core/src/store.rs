@@ -128,6 +128,15 @@ impl Store {
         self.save(&peers)
     }
 
+    /// Something this device keeps beside its key. `None` if it isn't there or can't be used.
+    pub(crate) fn keep<T: serde::de::DeserializeOwned>(&self, name: &str) -> Option<T> {
+        serde_json::from_slice(&fs::read(self.dir.join(name)).ok()?).ok()
+    }
+
+    pub(crate) fn set_keep(&self, name: &str, value: &impl Serialize) -> Result<()> {
+        write_private(&self.dir.join(name), &serde_json::to_vec_pretty(value)?)
+    }
+
     fn save(&self, peers: &[Peer]) -> Result<()> {
         write_private(
             &self.dir.join("devices.json"),
