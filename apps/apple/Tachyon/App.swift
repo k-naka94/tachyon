@@ -13,7 +13,7 @@ struct TachyonApp: App {
     var body: some Scene {
         #if os(macOS)
         Window("Tachyon", id: "main") {
-            Home(desk: desk).frame(minWidth: 720, minHeight: 560)
+            Home(desk: desk).frame(minWidth: 720, minHeight: 640)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1000, height: 740)

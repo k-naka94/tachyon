@@ -35,8 +35,13 @@ Card {
         x: 22; y: 22; width: parent.width - 44; spacing: 14
         Title { text: "Devices" }
         Quiet { text: card.devices.length ? "Paired devices are saved only on this computer." : "Nothing is paired yet. You only pair each device once, and it's saved only on this computer." }
-        Column {
+        // Long lists scroll, so the card always fits the window.
+        Flickable {
             width: parent.width; visible: card.devices.length > 0
+            height: Math.min(contentHeight, 53 * 4.5); contentHeight: saved.implicitHeight; clip: true; boundsBehavior: Flickable.StopAtBounds
+            Column {
+            id: saved
+            width: parent.width
             Repeater {
                 model: card.devices
                 Item {
@@ -49,7 +54,7 @@ Card {
                     Column {
                         x: 24; width: parent.width - 34 - remove.width; anchors.verticalCenter: parent.verticalCenter; spacing: 1
                         Text { width: parent.width; elide: Text.ElideRight; text: row.modelData.name; color: "#f4f1fa"; font.pixelSize: 15; font.weight: Font.Medium; textFormat: Text.PlainText }
-                        Text { width: parent.width; elide: Text.ElideRight; text: row.sure ? "It would need a new code to connect again." : row.modelData.near ? "Ready" : "Not open right now"; color: row.sure ? "#ffb4c0" : "#b7b0c6"; font.pixelSize: 12 }
+                        Text { width: parent.width; elide: Text.ElideRight; text: row.sure ? "Needs a new code to connect again." : row.modelData.near ? "Ready" : "Not open right now"; color: row.sure ? "#ffb4c0" : "#b7b0c6"; font.pixelSize: 12 }
                     }
                     PushButton {
                         id: remove
@@ -61,6 +66,7 @@ Card {
                 }
             }
             Rectangle { width: parent.width; height: 1; color: "#1cffffff" }
+            }
         }
         Heading { text: card.devices.length ? "Add another" : "Add one" }
         Row {

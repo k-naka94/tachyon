@@ -5,7 +5,7 @@ import QtQuick.Dialogs
 Window {
     id: win
     width: 1000; height: 740
-    minimumWidth: 720; minimumHeight: 560
+    minimumWidth: 720; minimumHeight: 640
     visible: true
     title: "Tachyon"
     color: "transparent"

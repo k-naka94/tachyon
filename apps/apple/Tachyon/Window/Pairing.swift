@@ -46,10 +46,12 @@ struct Pairing: View {
             top("Devices")
             quiet(model.devices.isEmpty ? "Nothing is paired yet. You only pair each device once, and it's saved only on this device." : "Paired devices are saved only on this device.")
             if !model.devices.isEmpty {
-                VStack(spacing: 0) {
+                // Long lists scroll, so the card always fits the window.
+                let rows = VStack(spacing: 0) {
                     ForEach(model.devices) { device in row(device) }
                     line
                 }
+                if model.devices.count > 4 { ScrollView { rows }.frame(height: 265) } else { rows }
             }
             heading(model.devices.isEmpty ? "Add one" : "Add another")
             #if os(macOS)
@@ -73,7 +75,7 @@ struct Pairing: View {
                 Circle().fill(Color(hex: device.near ? 0xa98be8 : 0x4c4658)).frame(width: 9, height: 9)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: device.name).font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                    Text(asking ? "It would need a new code to connect again." : device.near ? "Ready" : "Not open right now")
+                    Text(asking ? "Needs a new code to connect again." : device.near ? "Ready" : "Not open right now")
                         .font(.system(size: 12)).foregroundStyle(Color(hex: asking ? 0xffb4c0 : 0xb7b0c6)).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 Spacer(minLength: 4)
