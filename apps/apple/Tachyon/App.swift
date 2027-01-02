@@ -231,9 +231,10 @@ final class Desk {
     }
 
     #if os(macOS)
-    static func choose(several: Bool, in folder: URL?) -> [URL] {
+    static func choose(several: Bool, in folder: URL?, files: Bool = true) -> [URL] {
         let panel = NSOpenPanel()
-        panel.canChooseFiles = true
+        // Without files to choose, the panel still shows them, dimmed.
+        panel.canChooseFiles = files
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = several
         panel.prompt = several ? "Add" : "Swap"

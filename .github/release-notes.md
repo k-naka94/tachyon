@@ -8,6 +8,8 @@ New in this version:
 - Closing the page leaves the party. Scanning the code again brings you back with the same color.
 - 24 colors instead of 12, so a big party doesn't run out.
 - The iPhone page no longer stays zoomed in after you type your name.
+- Going from one party to the next works by scanning the new code, with nothing to fill in again.
+- On the Mac, Add folder has its own button. On Linux, choosing a folder shows the files in it too, dimmed, so a full folder doesn't look empty.
 
 New since 1.2:
 

@@ -268,6 +268,7 @@ struct Home: View {
     private var adders: some View {
         #if os(macOS)
         Button("Add files", action: add).buttonStyle(Glass()).disabled(stage.phase == .flight)
+        if model.arrived.isEmpty { Button("Add folder") { swapping = false; desk.take(Desk.choose(several: true, in: nil, files: false)) }.buttonStyle(Glass()).disabled(stage.phase == .flight) }
         if model.arrived.isEmpty { Button("Paste") { desk.paste() }.buttonStyle(Glass()).disabled(stage.phase == .flight) }
         #else
         Menu {

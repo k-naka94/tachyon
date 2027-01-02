@@ -124,9 +124,10 @@ Window {
     function turn(by) { const all = stage.order(preview.mine), n = all.length; if (n > 1) look(all[(preview.at + by + n) % n], preview.mine) }
     function removeShown() { preview.open = false; stage.drop(preview.index) }
     function swapShown() {
-        const where = link.folderOf(preview.item.path), dialog = preview.item.group === "folder" ? otherFolder : other
-        if (String(where)) dialog.currentFolder = where
-        dialog.open()
+        const where = link.folderOf(preview.item.path)
+        if (preview.item.group === "folder") { folders.open(preview.item.path, true); return }
+        if (String(where)) other.currentFolder = where
+        other.open()
     }
     function swapTo(list) {
         if (!list.length || !preview.open) return
@@ -256,8 +257,8 @@ Window {
     Item {
         anchors.fill: parent
         focus: true
-        Shortcut { sequences: ["Escape"]; onActivated: { menu.visible = false; if (preview.open) preview.open = false; else if (pair.visible) pair.visible = false; else if (stage.phase === "flight") link.run({ do: "cancel" }) } }
-        Shortcut { sequences: [StandardKey.Paste]; enabled: !pair.visible && !preview.open; onActivated: win.paste() }
+        Shortcut { sequences: ["Escape"]; onActivated: { menu.visible = false; if (folders.visible) folders.visible = false; else if (preview.open) preview.open = false; else if (pair.visible) pair.visible = false; else if (stage.phase === "flight") link.run({ do: "cancel" }) } }
+        Shortcut { sequences: [StandardKey.Paste]; enabled: !pair.visible && !preview.open && !folders.visible; onActivated: win.paste() }
         Shortcut { sequences: [StandardKey.Open]; onActivated: files.open() }
         Shortcut { sequences: ["Left"]; enabled: preview.open; onActivated: win.turn(-1) }
         Shortcut { sequences: ["Right"]; enabled: preview.open; onActivated: win.turn(1) }
@@ -289,7 +290,7 @@ Window {
             readonly property bool low: text !== "" && (parent.width + Math.min(implicitWidth, parent.width - 48)) / 2 > edge - 16
             anchors.horizontalCenter: parent.horizontalCenter; y: low ? 68 : 34
             width: Math.min(implicitWidth, parent.width - 48); elide: Text.ElideRight
-            visible: text !== ""; color: "#f6f3fc"; font.pixelSize: 26; font.weight: Font.DemiBold
+            visible: text !== "" && !folders.visible; color: "#f6f3fc"; font.pixelSize: 26; font.weight: Font.DemiBold
             text: win.lost && !win.offer && !pair.visible ? "Lost the connection to " + win.lost : drop.containsDrag ? "Let go to drop it in" : win.offer || pair.visible ? "" : win.sentTo && !stage.count ? "It's all on " + win.sentTo : win.arrivedPaths.length ? "From " + win.arrivedFrom : !stage.count && stage.phase === "hold" && !win.receiving ? "Drop anything in here" : ""
             textFormat: Text.PlainText
         }
@@ -372,6 +373,7 @@ Window {
             }
         }
         MouseArea { anchors.fill: parent; visible: pair.visible; z: 790; onPressed: pair.visible = false }
+        Folders { id: folders; objectName: "folders"; visible: false; anchors.centerIn: stage; z: 850; onClosed: visible = false; onChosen: path => swapping ? win.swapTo(link.lookAt([path])) : win.add(link.lookAt([path])) }
         Devices { id: pair; objectName: "pair"; visible: false; devices: win.devices.filter(d => !d.guest); guests: win.guests; people: win.guests.concat(win.crowd.filter(d => !d.guest)); party: win.party; anchors.centerIn: stage; z: 800; onClosed: visible = false }
 
         Preview {
@@ -385,9 +387,9 @@ Window {
             onLocated: link.show([item.path])
         }
 
-        PushButton { id: partyButton; objectName: "partying"; visible: win.party && !preview.open && !win.atParty; main: true; text: win.crowd.length ? "Party, " + win.crowd.length : "Party"; implicitHeight: 40; anchors.right: devicesButton.left; anchors.rightMargin: 8; y: 16; z: 600; onClicked: pair.open("party") }
-        PushButton { id: devicesButton; objectName: "devices"; text: "Devices"; implicitHeight: 40; anchors.right: parent.right; anchors.rightMargin: 64; y: 16; z: 600; visible: !preview.open && !win.atParty; onClicked: pair.visible ? pair.visible = false : pair.open() }
-        SoundButton { x: parent.width - width - 16; y: 16; z: 600; visible: !preview.open && !win.atParty }
+        PushButton { id: partyButton; objectName: "partying"; visible: win.party && !preview.open && !win.atParty && !folders.visible; main: true; text: win.crowd.length ? "Party, " + win.crowd.length : "Party"; implicitHeight: 40; anchors.right: devicesButton.left; anchors.rightMargin: 8; y: 16; z: 600; onClicked: pair.open("party") }
+        PushButton { id: devicesButton; objectName: "devices"; text: "Devices"; implicitHeight: 40; anchors.right: parent.right; anchors.rightMargin: 64; y: 16; z: 600; visible: !preview.open && !win.atParty && !folders.visible; onClicked: pair.visible ? pair.visible = false : pair.open() }
+        SoundButton { x: parent.width - width - 16; y: 16; z: 600; visible: !preview.open && !win.atParty && !folders.visible }
 
         // ---- bottom bar ----
         Rectangle {
@@ -399,7 +401,7 @@ Window {
                 id: leftSide
                 x: 14; anchors.verticalCenter: parent.verticalCenter; spacing: 8
                 PushButton { text: "Add files"; enabled: stage.phase !== "flight"; onClicked: files.open() }
-                PushButton { text: "Add folder"; visible: !win.arrivedHere || win.width > 1060; enabled: stage.phase !== "flight"; onClicked: folder.open() }
+                PushButton { text: "Add folder"; visible: !win.arrivedHere || win.width > 1060; enabled: stage.phase !== "flight"; onClicked: { menu.visible = false; pair.visible = false; folders.open() } }
                 PushButton { text: "Paste"; visible: !win.arrivedHere || win.width > 900; enabled: stage.phase !== "flight"; onClicked: win.paste() }
             }
             Text {
@@ -477,6 +479,4 @@ Window {
     }
     FileDialog { id: files; title: "Add files"; fileMode: FileDialog.OpenFiles; onAccepted: win.add(link.look(selectedFiles)) }
     FileDialog { id: other; title: "Swap for another file"; onAccepted: win.swapTo(link.look([selectedFile])) }
-    FolderDialog { id: otherFolder; title: "Swap for another folder"; onAccepted: win.swapTo(link.look([selectedFolder])) }
-    FolderDialog { id: folder; title: "Add a folder"; onAccepted: win.add(link.look([selectedFolder])) }
 }

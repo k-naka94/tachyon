@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QVariant>
@@ -27,6 +28,11 @@ public:
     Q_INVOKABLE QVariantMap details(const QString &path) const;
     /// The folder a file is in. Empty for pasted things, which have no folder worth showing.
     Q_INVOKABLE QUrl folderOf(const QString &path) const;
+    /// What is in a folder, folders first. Files come along so a full folder doesn't look empty.
+    Q_INVOKABLE QVariantMap inside(const QString &path) const;
+    Q_INVOKABLE QString downloads() const { return QStandardPaths::writableLocation(QStandardPaths::DownloadLocation); }
+    /// Where people usually keep things.
+    Q_INVOKABLE QVariantList places() const;
     Q_INVOKABLE QVariantList paste();
     Q_INVOKABLE QVariantList note(const QString &text);
     /// Opens the file manager with these files selected. Never opens the files themselves.

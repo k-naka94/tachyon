@@ -43,7 +43,7 @@ host.do({do:'party_invites',on:true});await ben.waitForSelector('#invite:visible
 host.do({do:'party_code'});const again=(await host.see('party_code')).link;host.do({do:'forget',id:people().find(p=>p.name==='Ben').id});
 await ben.waitForFunction(()=>/over/.test(document.querySelector('#welcome h2').textContent));ok(!people().some(p=>p.name==='Ben'),'someone who was sent away is gone');
 host.do({do:'party_code'});const next=(await host.see('party_code')).link;ok(next!==again,'the code changes then');
-await ben.goto('about:blank');await ben.goto(next);await ben.click('#welcome button:text-is("Join")');await ben.waitForFunction(()=>/doesn't work/.test(document.querySelector('#welcome h2').textContent));ok(true,"and can't come back, even with the new code");
+await ben.goto('about:blank');await ben.goto(next);await ben.waitForFunction(()=>/doesn't work/.test(document.querySelector('#welcome h2').textContent));ok(true,"and can't come back, even with the new code");
 ok(!fs.readFileSync(root+'/Mac/set/phones.json','utf8').includes('Cat'),'guests are never written down');
 // A guest's phone is asleep when it ends.
 const gone=await cat.context().storageState();await dee.screenshot({path:root+'/p4.png'});

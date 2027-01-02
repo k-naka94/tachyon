@@ -1,6 +1,7 @@
 #include "link.h"
 #include "tachyon.h"
 
+#include <QStorageInfo>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -181,6 +182,42 @@ QVariantList Link::note(const QString &text) {
     item["group"] = QStringLiteral("text");
     item["text"] = text.trimmed().left(240);
     return {item};
+}
+
+QVariantMap Link::inside(const QString &path) const {
+    const QFileInfo info(path);
+    if (!info.isDir()) return {};
+    const QString at = QDir::cleanPath(info.absoluteFilePath());
+    QDir dir(at);
+    QVariantList items;
+    const auto add = [&](QDir::Filters what, bool folder, int most) {
+        for (const QString &name : dir.entryList(what | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase | QDir::LocaleAware)) {
+            if (most-- <= 0) break;
+            items << QVariantMap{{QStringLiteral("name"), name}, {QStringLiteral("path"), dir.filePath(name)}, {QStringLiteral("folder"), folder}};
+        }
+    };
+    add(QDir::Dirs, true, 5000);
+    add(QDir::Files, false, 1000);
+    const QString name = dir.isRoot() ? at : dir.dirName();
+    return {{QStringLiteral("path"), at}, {QStringLiteral("name"), at == QDir::homePath() ? QStringLiteral("Home") : name},
+            {QStringLiteral("up"), dir.isRoot() ? QString() : QDir::cleanPath(at + QStringLiteral("/.."))},
+            {QStringLiteral("closed"), !info.isReadable() || !info.isExecutable()}, {QStringLiteral("items"), items}};
+}
+
+QVariantList Link::places() const {
+    QVariantList out{QVariantMap{{QStringLiteral("name"), QStringLiteral("Home")}, {QStringLiteral("path"), QDir::homePath()}}};
+    const auto add = [&](const QString &name, const QString &path) {
+        for (const QVariant &one : out) if (one.toMap().value(QStringLiteral("path")) == path) return;
+        if (QFileInfo(path).isDir()) out << QVariantMap{{QStringLiteral("name"), name}, {QStringLiteral("path"), path}};
+    };
+    for (const auto kind : {QStandardPaths::DesktopLocation, QStandardPaths::DownloadLocation, QStandardPaths::DocumentsLocation, QStandardPaths::PicturesLocation, QStandardPaths::MoviesLocation, QStandardPaths::MusicLocation})
+        add(QDir(QStandardPaths::writableLocation(kind)).dirName(), QDir::cleanPath(QStandardPaths::writableLocation(kind)));
+    // Other drives, such as a memory card or a second disk.
+    for (const QStorageInfo &drive : QStorageInfo::mountedVolumes()) {
+        const QString at = drive.rootPath();
+        if (out.size() < 11 && drive.isReady() && (at.startsWith(QLatin1String("/run/media/")) || at.startsWith(QLatin1String("/media/")) || at.startsWith(QLatin1String("/mnt/")))) add(drive.displayName() == at ? QDir(at).dirName() : drive.displayName(), at);
+    }
+    return out;
 }
 
 QVariantList Link::paste() {
