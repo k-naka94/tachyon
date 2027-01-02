@@ -33,6 +33,8 @@ use tokio::{
 
 const PAIRING_TIME: Duration = Duration::from_secs(300);
 /// Longer, because the web app is put on the home screen in between.
+/// A guest whose phone is locked can come back within this. After that, they scan again.
+const AWAY: u64 = 120;
 const PHONE_TIME: Duration = Duration::from_secs(900);
 /// Progress is shown this often at most.
 const TICK: Duration = Duration::from_millis(60);
@@ -56,6 +58,9 @@ pub struct Config {
     pub phones: bool,
     /// Where the web app's page comes from. Only tests change it.
     pub site: Option<String>,
+    /// Seconds a guest's phone may be out of touch before it is out of the party. Only tests
+    /// change it.
+    pub away: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -130,6 +135,10 @@ pub struct Device {
     /// A phone's color: its name, and how CSS writes it.
     pub color: Option<String>,
     pub tint: Option<&'static str>,
+    /// For a guest: the same phone is also paired, through another app or browser.
+    pub known: bool,
+    /// For a paired phone: it is at the party as a guest right now, so it is listed there.
+    pub elsewhere: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -191,6 +200,7 @@ pub enum Event {
     Offer {
         offer: u64,
         from: String,
+        who: DeviceId,
         names: Vec<String>,
         top_level: usize,
         files: usize,
@@ -208,6 +218,7 @@ pub enum Event {
     },
     Received {
         from: String,
+        who: DeviceId,
         places: Vec<PathBuf>,
         count: usize,
     },
@@ -292,12 +303,25 @@ impl Shared {
                 by: None,
                 color: None,
                 tint: None,
+                known: false,
+                elsewhere: false,
             })
             .collect();
         if let Some(phones) = self.phones() {
-            paired.extend(phones.all().into_iter().map(|p| {
+            let all = phones.all();
+            let twins: Vec<_> = all
+                .iter()
+                .filter(|p| phones.is_here(&p.id))
+                .filter_map(|p| phones.twin_of(&p.id))
+                .collect();
+            paired.extend(all.into_iter().filter_map(|p| {
                 let guest = phones.guest(&p.id);
-                Device {
+                let twin = phones.twin_of(&p.id);
+                // Back in the other app, so the page it joined the party with is closed.
+                if !phones.is_here(&p.id) && twin.is_some_and(|t| phones.is_here(&t)) {
+                    return None;
+                }
+                Some(Device {
                     near: phones.is_here(&p.id),
                     tint: Some(p.tint()),
                     id: p.id,
@@ -306,7 +330,9 @@ impl Shared {
                     guest: guest.is_some(),
                     by: guest.flatten(),
                     color: Some(p.color),
-                }
+                    known: twin.is_some(),
+                    elsewhere: !phones.is_here(&p.id) && twins.contains(&p.id),
+                })
             }));
         }
         let mut others: Vec<_> = found
@@ -390,11 +416,13 @@ impl ReceiverEvents for Window {
     fn offer(&self, offer: Offer, answer: oneshot::Sender<Decision>) {
         let id = self.0.next_offer.fetch_add(1, Ordering::Relaxed) + 1;
         let mut offers = self.0.offers.lock().unwrap();
-        offers.insert(id, (offer.from.id, answer));
+        let who = offer.from.id;
+        offers.insert(id, (who, answer));
         drop(offers);
         (self.0.tell)(Event::Offer {
             offer: id,
             from: offer.from.name,
+            who,
             names: offer.names,
             top_level: offer.top_level,
             files: offer.files,
@@ -440,7 +468,9 @@ impl ReceiverEvents for Window {
         self.0.coming.lock().unwrap().0.reset();
         (self.0.tell)(Event::Received {
             from: from.name.clone(),
-            places: places.iter().take(200).cloned().collect(),
+            who: from.id,
+            // More than anyone would pass on by hand, and short enough for one message.
+            places: places.iter().take(10_000).cloned().collect(),
             count: places.len(),
         });
     }
@@ -530,7 +560,9 @@ impl App {
             let site = config.site.unwrap_or_else(|| SITE.into());
             let window = Arc::new(Window(shared.clone()));
             let (store, receiver) = (store.clone(), receiver.clone());
-            let phones = Phones::start(store, receiver, (name.clone(), host()), site, port, window);
+            let names = (name.clone(), host());
+            let away = Duration::from_secs(config.away.unwrap_or(AWAY));
+            let phones = Phones::start(store, receiver, names, site, port, away, window);
             *shared.phones.lock().unwrap() = Some(phones);
         }
         let seen = shared.clone();

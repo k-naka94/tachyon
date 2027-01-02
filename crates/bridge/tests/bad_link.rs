@@ -84,6 +84,7 @@ fn open(dir: &Path, name: &str, port: u16) -> (App, Receiver<Event>) {
         own_discovery: true,
         phones: false,
         site: None,
+        away: None,
     };
     let app = App::start(config, move |e| drop(tx.send(e))).unwrap();
     (app, rx)

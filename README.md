@@ -62,9 +62,15 @@ with several computers: in Tachyon on the iPhone, add a computer and scan its co
 one device, pick them in the menu beside Send. Each one gets its own direct connection and accepts or
 declines for itself.
 
+## Passing things on
+
+When something arrives on a Mac or Linux computer that is connected to other devices, choose Accept and
+pass on, and tick who else gets it. Your computer saves it, then sends it to all of them, and each one
+still accepts for itself. Anything that has arrived can also be sent again straight from the window.
+
 ## Who is who
 
-Each phone that pairs gets its own color, one of twelve, and is called after it until someone types a name:
+Each phone that pairs gets its own color, one of 24, and is called after it until someone types a name:
 "Blue iPhone". The phone's screen wears that color, and the computer shows it wherever you choose who to send
 to. A phone keeps its color on the next computer if it's still free there. Computers are always purple.
 
@@ -78,6 +84,11 @@ in the next person.
 - An invitation is all a guest passes on. Everyone connects straight to your computer, which sends to
   all of them at the same time. Guests can send things to you, but not to each other.
 - You see who is there and who invited them, can remove anyone, and can stop guests from inviting.
+- Closing the page leaves the party within about ten seconds. A phone that is locked or out of reach has
+  two minutes. Scanning the party's code again brings it back with the same color.
+- A phone that is already paired with your computer keeps its color and name when it joins in the browser.
+  Your computer recognises it by its network address and kind of device, so this is only a label: in
+  the party it is still a guest, and it can do nothing that other guests can't.
 - Guests are kept only in memory. They are forgotten when the party ends, when Tachyon closes, or after
   12 hours.
 

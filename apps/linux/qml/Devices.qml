@@ -5,6 +5,8 @@ Card {
     id: card
     property var devices: []           // the paired ones
     property var guests: []
+    // The guests, and your own phones that have Tachyon open.
+    property var people: []
     property bool party: false
     property bool invites: true
     property var partyRows: []
@@ -61,7 +63,7 @@ Card {
                     Column {
                         x: 28; width: parent.width - 38 - remove.width; anchors.verticalCenter: parent.verticalCenter; spacing: 1
                         Text { width: parent.width; elide: Text.ElideRight; text: row.modelData.name; color: "#f4f1fa"; font.pixelSize: 15; font.weight: Font.Medium; textFormat: Text.PlainText }
-                        Text { width: parent.width; elide: Text.ElideRight; text: row.sure ? "Needs a new code to connect again." : card.tag(row.modelData) + (row.modelData.near ? "Ready" : "Not open right now"); color: row.sure ? "#ffb4c0" : "#b7b0c6"; font.pixelSize: 12 }
+                        Text { width: parent.width; elide: Text.ElideRight; text: row.sure ? "Needs a new code to connect again." : card.tag(row.modelData) + (row.modelData.elsewhere ? "At the party, in its browser" : row.modelData.near ? "Ready" : "Not open right now"); color: row.sure ? "#ffb4c0" : "#b7b0c6"; font.pixelSize: 12 }
                     }
                     PushButton {
                         id: remove
@@ -117,14 +119,14 @@ Card {
             }
             Column {
                 width: parent.width - 314; spacing: 12
-                Heading { text: card.guests.length === 1 ? "1 friend is here" : card.guests.length ? card.guests.length + " friends are here" : "Nobody is here yet" }
+                Heading { readonly property int n: card.people.filter(d => d.near).length; text: n === 1 ? "1 phone is here" : n ? n + " phones are here" : "Nobody is here yet" }
                 Flickable {
                     width: parent.width; height: 212; contentHeight: here.implicitHeight; clip: true; boundsBehavior: Flickable.StopAtBounds
                     Column {
                         id: here
                         width: parent.width
                         Repeater {
-                            model: card.guests
+                            model: card.people
                             Item {
                                 id: guest
                                 required property var modelData
@@ -133,9 +135,9 @@ Card {
                                 Column {
                                     x: 26; width: parent.width - 34 - away.width; anchors.verticalCenter: parent.verticalCenter; spacing: 1
                                     Text { width: parent.width; elide: Text.ElideRight; text: guest.modelData.name; color: "#f4f1fa"; font.pixelSize: 15; font.weight: Font.Medium; textFormat: Text.PlainText }
-                                    Text { width: parent.width; elide: Text.ElideRight; visible: text !== ""; text: [card.tag(guest.modelData).slice(0, -2), guest.modelData.by ? "Invited by " + guest.modelData.by : "", guest.modelData.near ? "" : "not open right now"].filter(t => t).join(" · "); color: "#b7b0c6"; font.pixelSize: 12; font.capitalization: Font.MixedCase; textFormat: Text.PlainText }
+                                    Text { width: parent.width; elide: Text.ElideRight; visible: text !== ""; text: [card.tag(guest.modelData).slice(0, -2), guest.modelData.by ? "Invited by " + guest.modelData.by : "", guest.modelData.guest && !guest.modelData.known ? "" : "Yours", guest.modelData.near ? "" : "Away, and about to leave"].filter(t => t).join(" · "); color: "#b7b0c6"; font.pixelSize: 12; font.capitalization: Font.MixedCase; textFormat: Text.PlainText }
                                 }
-                                PushButton { id: away; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; implicitHeight: 34; font.pixelSize: 14; text: "Remove"; Accessible.name: "Remove " + guest.modelData.name; onClicked: { link.run({ do: "forget", id: guest.modelData.id }); link.run({ do: "party_code" }) } }
+                                PushButton { id: away; visible: guest.modelData.guest; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; implicitHeight: 34; font.pixelSize: 14; text: "Remove"; Accessible.name: "Remove " + guest.modelData.name; onClicked: { link.run({ do: "forget", id: guest.modelData.id }); link.run({ do: "party_code" }) } }
                             }
                         }
                     }

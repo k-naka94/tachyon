@@ -2,16 +2,17 @@ Send files, folders, photos and text straight between your own devices, over you
 
 New in this version:
 
-- Every phone gets its own color, one of twelve. Its whole screen wears it, and the computer shows the same color wherever you choose who to send to. Computers stay purple.
+- Pass it on. When something arrives on your Mac or Linux computer, choose Accept and pass on, then tick who else gets it: everyone, or only some. It is saved on your computer and sent to all of them at once.
+- Send it again. What has just arrived can go straight back into the globe, on every device.
+- A party recognises a phone that is already paired with your computer, so Blue stays Blue.
+- Closing the page leaves the party. Scanning the code again brings you back with the same color.
+- 24 colors instead of 12, so a big party doesn't run out.
+- The iPhone page no longer stays zoomed in after you type your name.
+
+New since 1.2:
+
+- Every phone gets its own color. Its whole screen wears it, and the computer shows the same color wherever you choose who to send to. Computers stay purple.
 - Parties, for friends who are only here today. On a Mac or Linux computer, choose Devices, then Start a party. Friends join by pointing their phone's camera at the code, with nothing to install, and they can invite others. Everyone connects straight to your computer, and one Send reaches them all.
-- You see who is there and who invited them, can remove anyone, and can stop friends from inviting. When the party ends, everyone who joined is forgotten.
-- The codes are easier for cameras to read.
-
-New since 1.1:
-
-- Several phones can pair with one computer from the same code, and they all stay paired.
-- One iPhone can pair with several computers.
-- You can send to several devices at once. Each one accepts or declines for itself.
 
 To install:
 

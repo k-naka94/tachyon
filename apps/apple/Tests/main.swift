@@ -171,6 +171,7 @@ func run() async throws {
     b.model.stop()
     await wait("leaving in the middle brings everything back", both) { b.model.stage.phase == .hold && b.model.stage.count == 1 && !b.model.busy }
 
+    try await passedOn(root, files)
     await dropped(root)
     partying()
 
@@ -179,6 +180,66 @@ func run() async throws {
     try Data().write(to: root.appendingPathComponent("blocked"))
     bad.start(settings: root.appendingPathComponent("blocked/settings"), folder: root, name: "Bad")
     await wait("a failed start says why", both) { bad.core == nil && !bad.note.isEmpty }
+}
+
+/// What one device sends can go on to others, and what arrived can be sent again.
+@MainActor
+func passedOn(_ root: URL, _ files: [String]) async throws {
+    let hub = Window("Hub", 47961, in: root), b = Window("Bee", 47962, in: root), c = Window("Cee", 47963, in: root), all = [hub, b, c]
+    await wait("three say what to announce", all) { all.allSatisfy { $0.card != nil } }
+    func meet() {
+        for x in [b, c] {
+            hub.model.seen(key: x.card!.name, at: "127.0.0.1:\(x.card!.port)", text: x.card!.record)
+            x.model.seen(key: "hub", at: "127.0.0.1:\(hub.card!.port)", text: hub.card!.record)
+        }
+    }
+    b.card!.name = "b"; c.card!.name = "c"
+    hub.model.pairing = true
+    hub.model.showCode()
+    await wait("the hub shows a code", all) { !hub.model.code.isEmpty && hub.card!.record["pair"] == "1" }
+    let code = hub.model.code
+    for x in [b, c] {
+        x.model.pairing = true
+        x.model.join(at: "127.0.0.1:47961", code: code)
+        await wait("one more pairs", all) { x.model.devices.count == 1 }
+    }
+    hub.model.pairing = false
+    b.card!.name = "b"; c.card!.name = "c"
+    meet()
+    await wait("everyone sees the hub", all) { hub.model.devices.filter(\.near).count == 2 && b.model.target?.near == true && c.model.target?.near == true }
+
+    let own = Window.item(files[2])
+    hub.model.add([own])
+    let before = hub.model.to
+    b.model.add(files.prefix(2).map(Window.item))
+    b.model.send()
+    await wait("the hub is asked", all) { hub.model.offer != nil }
+    check(hub.model.others.map(\.name) == ["Cee"], "whoever sent it doesn't get it again")
+    hub.model.passOn()
+    check(hub.model.passing && hub.model.passTo.count == 1, "the only other one is ticked")
+    hub.model.decide(true)
+    await wait("the other one is asked next, by itself", all) { c.model.offer != nil }
+    check(c.model.offer!.from == "Hub" && c.model.offer!.files == 2, "for the same two files")
+    c.model.decide(true)
+    await wait("they arrive there too", all) { c.model.arrived.count == 2 && hub.model.stage.phase == .hold && hub.model.stage.count == 1 }
+    check(hub.model.stage.paths == [own.path] && hub.model.to == before, "what was in orbit is back, and so is the choice")
+    check(try Data(contentsOf: URL(fileURLWithPath: files[1])) == Data(contentsOf: c.folder.appendingPathComponent("photo 1.jpg")), "and it is identical")
+
+    c.model.sendOn()
+    await wait("what arrived goes back with one click", all) { hub.model.offer?.files == 2 }
+    hub.model.decide(false)
+    await wait("declined, and it is still there to send", all) { c.model.stage.phase == .hold && c.model.stage.count == 2 }
+
+    b.model.add([Window.item(files[0])])
+    b.model.send()
+    await wait("the hub is asked again", all) { hub.model.offer != nil }
+    hub.model.passOn()
+    hub.model.decide(true)
+    await wait("and the other one too", all) { c.model.offer != nil }
+    c.model.decide(false)
+    await wait("declined, so what was in orbit returns", all) { hub.model.stage.phase == .hold && hub.model.stage.paths == [own.path] }
+    check(try FileManager.default.contentsOfDirectory(atPath: hub.folder.path).filter { !$0.hasPrefix(".") }.count == 3, "and it stays saved on the hub")
+    all.forEach { $0.model.stop() }
 }
 
 /// A connection that drops is said and heard once, and the sound follows the transfer.

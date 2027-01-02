@@ -78,7 +78,7 @@ struct Pairing: View {
                 Dot(tint: device.tint, near: device.near)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: device.name).font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                    Text(verbatim: asking ? "Needs a new code to connect again." : (device.tag.map { "\($0), " } ?? "") + (device.near ? "Ready" : "Not open right now"))
+                    Text(verbatim: asking ? "Needs a new code to connect again." : (device.tag.map { "\($0), " } ?? "") + (device.isElsewhere ? "At the party, in its browser" : device.near ? "Ready" : "Not open right now"))
                         .font(.system(size: 12)).foregroundStyle(Color(hex: asking ? 0xffb4c0 : 0xb7b0c6)).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 Spacer(minLength: 4)
@@ -124,8 +124,8 @@ struct Pairing: View {
                 }
                 .frame(width: 290)
                 VStack(alignment: .leading, spacing: 12) {
-                    let here = model.guests
-                    heading(here.count == 1 ? "1 friend is here" : here.isEmpty ? "Nobody is here yet" : "\(here.count) friends are here")
+                    let here = model.guests + model.crowd.filter { !$0.isGuest }, n = here.filter(\.near).count
+                    heading(n == 1 ? "1 phone is here" : n == 0 ? "Nobody is here yet" : "\(n) phones are here")
                     ScrollView { VStack(spacing: 0) { ForEach(here) { guest($0) } } }.frame(height: 212)
                     line
                     Toggle("Friends can invite others", isOn: Binding { model.invites } set: { model.letGuestsInvite($0) })
@@ -147,7 +147,7 @@ struct Pairing: View {
     }
 
     private func guest(_ guest: Device) -> some View {
-        let about = [guest.tag, guest.by.map { "Invited by \($0)" }, guest.near ? nil : "not open right now"].compactMap { $0 }.joined(separator: " · ")
+        let about = [guest.tag, guest.by.map { "Invited by \($0)" }, guest.isGuest && guest.known != true ? nil : "Yours", guest.near ? nil : "Away, and about to leave"].compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: 12) {
             Dot(tint: guest.tint, near: guest.near)
             VStack(alignment: .leading, spacing: 1) {
@@ -155,7 +155,7 @@ struct Pairing: View {
                 if !about.isEmpty { Text(verbatim: about).font(.system(size: 12)).foregroundStyle(Color(hex: 0xb7b0c6)).lineLimit(1).truncationMode(.middle) }
             }
             Spacer(minLength: 4)
-            Button("Remove") { model.forget(guest) }.buttonStyle(Glass()).fixedSize().accessibilityLabel("Remove \(guest.name)")
+            if guest.isGuest { Button("Remove") { model.forget(guest) }.buttonStyle(Glass()).fixedSize().accessibilityLabel("Remove \(guest.name)") }
         }
         .frame(height: 50)
     }

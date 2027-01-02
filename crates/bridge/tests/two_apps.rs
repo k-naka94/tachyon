@@ -20,6 +20,7 @@ fn open(dir: &Path, name: &str, port: u16) -> (App, Receiver<Event>) {
         own_discovery: false,
         phones: false,
         site: None,
+        away: None,
     };
     let app = App::start(config, move |e| drop(tx.send(e))).unwrap();
     (app, rx)
@@ -160,6 +161,7 @@ fn own_discovery() {
             own_discovery: true,
             phones: false,
             site: None,
+            away: None,
         };
         let app = App::start(config, move |e| drop(tx.send(e))).unwrap();
         (app, rx)
@@ -225,6 +227,7 @@ fn stopping_frees_the_port_with_phones_on() {
             own_discovery: true,
             phones: true,
             site: None,
+            away: None,
         };
         let app = App::start(config, move |e| drop(tx.send(e))).unwrap();
         app.run(Command::InvitePhone);

@@ -10,7 +10,15 @@ struct Device: Decodable, Identifiable, Equatable, Sendable {
     /// A phone's own color, in words and as "#rrggbb". Computers have none.
     var color: String?
     var tint: String?
+    /// Uses the web app.
+    var phone: Bool?
+    /// For a guest: the same phone is also paired, through another app or browser.
+    var known: Bool?
+    /// For a paired phone: it is at the party as a guest right now, so it is listed there.
+    var elsewhere: Bool?
 
+    var isPhone: Bool { phone == true }
+    var isElsewhere: Bool { elsewhere == true }
     var isGuest: Bool { guest == true }
     /// The color in words, for a phone whose owner gave it a name that doesn't say it.
     var tag: String? { color.flatMap { name.hasPrefix($0) ? nil : $0 } }
@@ -49,7 +57,7 @@ struct Part: Decodable, Identifiable, Equatable, Sendable {
 /// Something the core says. `crates/bridge/src/lib.rs` lists what each kind carries.
 struct Event: Decodable, Sendable {
     var kind = ""
-    var id = "", name = "", from = "", text = "", folder = "", code = "", address = "", why = ""
+    var id = "", name = "", from = "", text = "", folder = "", code = "", address = "", why = "", who = ""
     var seconds = 0, count = 0, files = 0, topLevel = 0, port = 0
     var offer: UInt64 = 0, done: UInt64 = 0, total: UInt64 = 0, bytes: UInt64 = 0
     var speed: UInt64 = 0, pull = 0.0, rise = 0.0
@@ -61,7 +69,7 @@ struct Event: Decodable, Sendable {
 
     private enum Key: String, CodingKey {
         case kind = "is", topLevel = "top_level"
-        case id, name, from, text, folder, code, address, why, seconds, count, files, port
+        case id, name, who, from, text, folder, code, address, why, seconds, count, files, port
         case offer, done, total, bytes, names, rows, places, paired, others, service, instance, speed, pull, rise, parts, missing, on, invites, by
     }
 
@@ -70,7 +78,7 @@ struct Event: Decodable, Sendable {
         func read<T: Decodable>(_ key: Key, _ into: inout T) { if let value = try? box.decode(T.self, forKey: key) { into = value } }
         kind = try box.decode(String.self, forKey: .kind)
         read(.id, &id); read(.name, &name); read(.from, &from); read(.text, &text); read(.folder, &folder)
-        read(.code, &code); read(.address, &address); read(.why, &why); read(.seconds, &seconds); read(.count, &count)
+        read(.code, &code); read(.address, &address); read(.why, &why); read(.who, &who); read(.seconds, &seconds); read(.count, &count)
         read(.files, &files); read(.topLevel, &topLevel); read(.port, &port); read(.offer, &offer); read(.done, &done)
         read(.total, &total); read(.bytes, &bytes); read(.names, &names); read(.rows, &rows); read(.places, &places); read(.paired, &paired)
         read(.others, &others); read(.service, &service); read(.instance, &instance); read(.text, &record)

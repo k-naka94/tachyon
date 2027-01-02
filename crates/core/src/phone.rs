@@ -28,6 +28,7 @@ use tokio::{
 use wtransport::{
     config::Ipv6DualStackConfig,
     endpoint::IncomingSession,
+    error::ConnectionError,
     stream::BiStream,
     tls::{Certificate, CertificateChain, PrivateKey, Sha256DigestFmt},
     Connection, Endpoint, Identity, ServerConfig, VarInt,
@@ -48,6 +49,8 @@ const LASTS: i64 = 13 * DAY;
 const EVERY: i64 = 12 * DAY;
 const AHEAD: usize = 32;
 const PROVE: Duration = Duration::from_secs(10);
+/// A phone with the page on screen answers well within this.
+const ANSWERS: Duration = Duration::from_secs(2);
 /// How many that haven't proved who they are may be connected at once.
 const MAX_STRANGERS: usize = 16;
 const MAX_STREAMS: usize = 16;
@@ -61,12 +64,16 @@ const MAX_GUESTS: usize = 50;
 const PARTY_CODE: Duration = Duration::from_secs(600);
 /// A party nobody ended.
 const PARTY_ENDS: Duration = Duration::from_secs(12 * 3600);
+/// A guest who closed the page is out after this. Long enough to reload it.
+const LEFT: Duration = Duration::from_secs(10);
+/// What the page says when it is closed, as opposed to a phone that fell asleep.
+const BYE: u32 = 7;
 /// How long guests whose phones were asleep can still hear that it is over.
 const GOODBYE: Duration = Duration::from_secs(900);
 
 /// Every phone gets one of these, so people can tell at a glance who is who. Purple is missing,
 /// because it stands for the computer. The ones that are easiest to tell apart come first.
-pub const COLORS: [(&str, &str); 12] = [
+pub const COLORS: [(&str, &str); 24] = [
     ("Blue", "#4f86ff"),
     ("Pink", "#ff6fb5"),
     ("Green", "#3ecf6e"),
@@ -79,6 +86,19 @@ pub const COLORS: [(&str, &str); 12] = [
     ("Teal", "#1fc7b0"),
     ("Peach", "#ffb797"),
     ("Bronze", "#c08a4c"),
+    // For big parties. Closer to each other, so they come last.
+    ("Magenta", "#f03fd0"),
+    ("Gold", "#e0a100"),
+    ("Mint", "#a3f5cf"),
+    ("Coral", "#ff7f6b"),
+    ("Aqua", "#19e3ee"),
+    ("Ruby", "#e0336b"),
+    ("Cream", "#fff0c9"),
+    ("Denim", "#7d9fc4"),
+    ("Olive", "#a8ad3c"),
+    ("Rose", "#ffc2d9"),
+    ("Forest", "#35a35f"),
+    ("Copper", "#d9692e"),
 ];
 /// What a phone is called when nobody gave it a name.
 const KINDS: [&str; 5] = ["iPhone", "iPad", "Android phone", "Browser", "Web browser"];
@@ -154,11 +174,22 @@ struct Party {
     guests: Vec<Guest>,
     /// Who was sent away. They can't come back to this one.
     out: Vec<DeviceId>,
+    /// Who closed the page. They need the code to come back, and then get the same color.
+    left: Vec<Phone>,
 }
 
 struct Guest {
     phone: Phone,
     by: Option<String>,
+    /// The paired phone this is, as far as anyone can tell. See `Phones::twin`.
+    twin: Option<DeviceId>,
+}
+
+/// Where a phone was last seen, and what it said it was.
+struct Spot {
+    at: IpAddr,
+    kind: Option<&'static str>,
+    when: Instant,
 }
 
 /// The codes that can still be used.
@@ -248,6 +279,10 @@ pub struct Phones {
     /// Held while the saved list changes, because several phones can pair at the same moment.
     list: Mutex<()>,
     here: Mutex<HashMap<DeviceId, Connection>>,
+    /// Kept in memory only.
+    spots: Mutex<HashMap<DeviceId, Spot>>,
+    /// How long a guest's phone may be out of touch before it is out of the party.
+    away: Duration,
     /// Changes whenever a phone connects, or the door should open or close.
     change: watch::Sender<u64>,
     strangers: Arc<Semaphore>,
@@ -291,6 +326,10 @@ struct Welcome<'a> {
     you: &'a str,
     color: &'a str,
     tint: &'a str,
+    /// A guest whose phone is also paired with this computer, through another app or browser.
+    known: bool,
+    /// Turned away because it left the party, which is still going on.
+    left: bool,
 }
 
 impl Phones {
@@ -300,6 +339,7 @@ impl Phones {
         (name, host): (String, Option<String>),
         site: String,
         port: u16,
+        away: Duration,
         events: Arc<dyn PhoneEvents>,
     ) -> Arc<Self> {
         let me = Arc::new(Self {
@@ -316,6 +356,8 @@ impl Phones {
             making: Mutex::default(),
             list: Mutex::default(),
             here: Mutex::default(),
+            spots: Mutex::default(),
+            away,
             change: watch::channel(0).0,
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
             door: Mutex::default(),
@@ -359,6 +401,17 @@ impl Phones {
         guest.map(|g| g.by.clone())
     }
 
+    /// For a guest, the paired phone it seems to be.
+    pub fn twin_of(&self, id: &DeviceId) -> Option<DeviceId> {
+        let party = self.party.lock().unwrap();
+        party
+            .as_ref()?
+            .guests
+            .iter()
+            .find(|g| g.phone.id == *id)?
+            .twin
+    }
+
     pub fn get(&self, id: &DeviceId) -> Option<Phone> {
         self.all().into_iter().find(|p| p.id == *id)
     }
@@ -373,6 +426,7 @@ impl Phones {
         let guest = self.guest(id).is_some();
         if let (true, Some(party)) = (guest, self.party.lock().unwrap().as_mut()) {
             party.guests.retain(|g| g.phone.id != *id);
+            party.left.retain(|p| p.id != *id);
             party.out.push(*id);
         }
         // Otherwise a code it still knows would let it straight back in.
@@ -403,6 +457,7 @@ impl Phones {
             open: true,
             guests: Vec::new(),
             out: Vec::new(),
+            left: Vec::new(),
         };
         {
             let mut now = self.party.lock().unwrap();
@@ -669,7 +724,12 @@ impl Phones {
             .map_err(|_| anyhow::anyhow!("the phone could not show who it is"))?;
 
         let id = DeviceId(blake3::derive_key("tachyon phone", &key));
-        let phone = self.let_in(id, &knock)?;
+        let at = connection.remote_address().ip().to_canonical();
+        let twin = match knock.token {
+            Some(_) if self.get(&id).is_none() => self.twin(&id, &knock, at).await,
+            _ => None,
+        };
+        let phone = self.let_in(id, &knock, twin)?;
         let Some(phone) = phone else {
             let no = Welcome {
                 ok: false,
@@ -680,12 +740,20 @@ impl Phones {
                 you: "",
                 color: "",
                 tint: "",
+                known: false,
+                left: self.has_left(&id),
             };
             write_json(&mut stream, &no).await?;
             // Long enough for the answer to arrive before the connection goes.
             tokio::time::sleep(Duration::from_millis(500)).await;
             bail!("not paired");
         };
+        let spot = Spot {
+            at,
+            kind: knock.kind.as_deref().and_then(kind),
+            when: Instant::now(),
+        };
+        self.spots.lock().unwrap().insert(id, spot);
         let certs = self.certs()?;
         let welcome = Welcome {
             ok: true,
@@ -696,13 +764,73 @@ impl Phones {
             you: &phone.name,
             color: &phone.color,
             tint: phone.tint(),
+            known: self.twin_of(&id).is_some(),
+            left: false,
         };
         write_json(&mut stream, &welcome).await?;
         Ok((connection, phone))
     }
 
+    fn has_left(&self, id: &DeviceId) -> bool {
+        let party = self.party.lock().unwrap();
+        party
+            .as_ref()
+            .is_some_and(|p| p.left.iter().any(|p| p.id == *id))
+    }
+
+    /// Whether this is a phone we know that came in through another door. On an iPhone, the
+    /// Home Screen app and every browser have their own key and can't see each other's, so the
+    /// page a camera opens looks like a new phone. What they share is the address on the network.
+    ///
+    /// That is good enough to keep its color and name, and for nothing else: it stays a guest,
+    /// gets only what is sent to guests, and still has no way in once the party is over.
+    async fn twin(&self, id: &DeviceId, knock: &Knock, at: IpAddr) -> Option<Phone> {
+        let kind = knock.kind.as_deref().and_then(kind)?;
+        let found = {
+            let spots = self.spots.lock().unwrap();
+            let mut same: Vec<_> = spots
+                .iter()
+                .filter(|(other, s)| {
+                    *other != id
+                        && s.at == at
+                        && s.kind == Some(kind)
+                        && s.when.elapsed() < PARTY_ENDS
+                })
+                .map(|(other, s)| (s.when, *other))
+                .collect();
+            same.sort_by_key(|s| std::cmp::Reverse(s.0));
+            same
+        };
+        let mut known = self.saved();
+        {
+            let party = self.party.lock().unwrap();
+            for party in party.iter() {
+                known.extend(party.guests.iter().map(|g| g.phone.clone()));
+                known.extend(party.left.iter().cloned());
+            }
+        }
+        // A paired phone first, because that is the one with a lasting name.
+        let paired = self.saved().len();
+        let mut all: Vec<_> = found
+            .iter()
+            .filter_map(|(_, other)| known.iter().position(|p| p.id == *other))
+            .collect();
+        all.sort_by_key(|n| *n >= paired);
+        let phone = known.swap_remove(*all.first()?);
+        // A phone shows one page at a time. If the other one still answers, these are two
+        // phones behind one address, such as another router's.
+        let other = self.here.lock().unwrap().get(&phone.id).cloned();
+        if let Some(other) = other {
+            let asked = tell_party(&other, self.party());
+            if matches!(tokio::time::timeout(ANSWERS, asked).await, Ok(Ok(()))) {
+                return None;
+            }
+        }
+        Some(phone)
+    }
+
     /// Decides about a phone that has shown who it is.
-    fn let_in(&self, id: DeviceId, knock: &Knock) -> Result<Option<Phone>> {
+    fn let_in(&self, id: DeviceId, knock: &Knock, twin: Option<Phone>) -> Result<Option<Phone>> {
         let known = self.get(&id);
         let guest = self.guest(&id).is_some();
         let token = knock.token.as_ref().filter(|_| known.is_none() || guest);
@@ -712,6 +840,7 @@ impl Phones {
             (Some(Kind::Pair), known) => {
                 if let Some(party) = self.party.lock().unwrap().as_mut() {
                     party.guests.retain(|g| g.phone.id != id);
+                    party.left.retain(|p| p.id != id);
                 }
                 let color = known.map(|p| p.color);
                 let phone = self.add(id, knock, color)?;
@@ -723,7 +852,7 @@ impl Phones {
                 self.rename(&id, knock).map(Some)
             }
             (_, Some(phone)) => Ok(Some(phone)),
-            (Some(Kind::Party(by)), None) => self.welcome_guest(id, knock, by),
+            (Some(Kind::Party(by)), None) => self.welcome_guest(id, knock, by, twin),
             (None, None) => Ok(None),
         }
     }
@@ -733,29 +862,94 @@ impl Phones {
         id: DeviceId,
         knock: &Knock,
         by: Option<DeviceId>,
+        twin: Option<Phone>,
     ) -> Result<Option<Phone>> {
         let _list = self.list.lock().unwrap();
         let by = by.and_then(|by| self.get(&by)).map(|p| p.name);
-        let phone = self.new_phone(id, knock, None);
+        let paired = twin.as_ref().map(|t| t.id);
+        let paired = paired.filter(|id| self.saved().iter().any(|p| p.id == *id));
+        let before = {
+            let party = self.party.lock().unwrap();
+            let party = party.as_ref();
+            party.and_then(|p| p.left.iter().find(|p| p.id == id).cloned())
+        };
+        let same = twin.or(before);
+        let phone = match &same {
+            Some(same) => {
+                let mut others = self.taken();
+                others.retain(|p| p.id != same.id && p.id != id);
+                let plain = knock.name.trim().is_empty();
+                let wish = called(knock, &same.color);
+                Phone {
+                    id,
+                    name: self.free_name(&others, if plain { &same.name } else { &wish }),
+                    color: same.color.clone(),
+                    key: knock.key.clone(),
+                }
+            }
+            None => self.new_phone(id, knock, None),
+        };
         {
             let mut party = self.party.lock().unwrap();
             let Some(party) = party.as_mut() else {
                 return Ok(None);
             };
-            if party.out.contains(&id) || party.guests.len() >= MAX_GUESTS {
+            if party.out.contains(&id) {
+                return Ok(None);
+            }
+            // The same phone again, in another browser.
+            if let Some(same) = &same {
+                party.guests.retain(|g| g.phone.id != same.id);
+                party.left.retain(|p| p.id != same.id && p.id != id);
+            }
+            if party.guests.len() >= MAX_GUESTS {
                 return Ok(None);
             }
             party.guests.push(Guest {
                 phone: phone.clone(),
                 by: by.clone(),
+                twin: paired,
             });
+        }
+        // The page it had open before is no longer a guest's.
+        if let Some(same) = same.filter(|s| s.id != id && self.get(&s.id).is_none()) {
+            if let Some(old) = self.here.lock().unwrap().remove(&same.id) {
+                old.close(VarInt::from_u32(1), b"elsewhere");
+            }
         }
         self.events.joined(&phone, by.as_deref());
         Ok(Some(phone))
     }
 
+    /// Everyone whose name and color are in use, also those who may come back.
+    fn taken(&self) -> Vec<Phone> {
+        let mut all = self.all();
+        if let Some(party) = self.party.lock().unwrap().as_ref() {
+            all.extend(party.left.iter().cloned());
+        }
+        all
+    }
+
+    /// A guest who stays away is out of the party, and needs the code to come back.
+    fn leave(&self, id: &DeviceId) {
+        {
+            let here = self.here.lock().unwrap();
+            let mut party = self.party.lock().unwrap();
+            let Some(party) = party.as_mut().filter(|_| !here.contains_key(id)) else {
+                return;
+            };
+            let Some(at) = party.guests.iter().position(|g| g.phone.id == *id) else {
+                return;
+            };
+            party.left.push(party.guests.remove(at).phone);
+        }
+        self.tickets.lock().unwrap().end_party(|by| by == Some(*id));
+        self.nudge();
+        self.events.changed();
+    }
+
     fn new_phone(&self, id: DeviceId, knock: &Knock, color: Option<String>) -> Phone {
-        let others = self.all();
+        let others = self.taken();
         let color = color.unwrap_or_else(|| free_color(&others, knock.color.as_deref()).into());
         Phone {
             id,
@@ -776,10 +970,16 @@ impl Phones {
 
     fn rename(&self, id: &DeviceId, knock: &Knock) -> Result<Phone> {
         let _list = self.list.lock().unwrap();
-        let mut others = self.all();
+        let mut others = self.taken();
         let me = others.iter().position(|p| p.id == *id);
         let me = others.swap_remove(me.context("no longer paired")?);
-        let name = self.free_name(&others, &called(knock, &me.color));
+        let twin = self.twin_of(id);
+        others.retain(|p| Some(p.id) != twin && self.twin_of(&p.id) != Some(*id));
+        // Without a name of its own, it goes by what the paired phone is called.
+        let name = match twin.and_then(|t| self.get(&t)) {
+            Some(twin) if knock.name.trim().is_empty() => twin.name,
+            _ => self.free_name(&others, &called(knock, &me.color)),
+        };
         if let Some(party) = self.party.lock().unwrap().as_mut() {
             if let Some(guest) = party.guests.iter_mut().find(|g| g.phone.id == *id) {
                 guest.phone.name = name;
@@ -858,7 +1058,11 @@ impl Phones {
             });
         }
         let streams = Arc::new(Semaphore::new(MAX_STREAMS));
-        while let Ok(stream) = connection.accept_bi().await {
+        let end = loop {
+            let stream = match connection.accept_bi().await {
+                Ok(stream) => stream,
+                Err(end) => break end,
+            };
             let Ok(permit) = streams.clone().try_acquire_owned() else {
                 continue;
             };
@@ -886,14 +1090,27 @@ impl Phones {
                 let _ = tokio::time::timeout(PROVE, tokio::io::AsyncReadExt::read_u8(&mut stream))
                     .await;
             });
-        }
+        };
         let mut here = self.here.lock().unwrap();
         if here.get(&id).is_some_and(|c| c.stable_id() == mine) {
             here.remove(&id);
         }
+        let gone = !here.contains_key(&id);
         drop(here);
         self.nudge();
         self.events.changed();
+        let when = self.spots.lock().unwrap().get(&id).map(|s| s.when);
+        if gone && self.guest(&id).is_some() {
+            let bye = matches!(&end, ConnectionError::ApplicationClosed(c) if c.code() == VarInt::from_u32(BYE));
+            let me = self.clone();
+            self.tasks.spawn(async move {
+                tokio::time::sleep(if bye { LEFT.min(me.away) } else { me.away }).await;
+                // Coming back in between starts a new wait.
+                if me.spots.lock().unwrap().get(&id).map(|s| s.when) == when {
+                    me.leave(&id);
+                }
+            });
+        }
     }
 
     /// Gives a phone a code to show. Who scans it connects to this computer, not to that phone.
@@ -925,6 +1142,8 @@ impl Phones {
                     return Ok(BiStream::join(opening.await?));
                 }
             }
+            // Someone who left the party doesn't come back by themselves.
+            ensure!(self.get(id).is_some(), "that phone is no longer here");
             change.changed().await?;
         }
     }
@@ -1092,13 +1311,13 @@ mod tests {
             key: String::new(),
         };
         let mut all = Vec::new();
-        for n in 0..12 {
+        for n in 0..24 {
             all.push(phone(n, free_color(&all, None)));
         }
         let mut colors: Vec<_> = all.iter().map(|p| p.color.clone()).collect();
         colors.sort();
         colors.dedup();
-        assert_eq!(colors.len(), 12, "twelve phones, twelve colors");
+        assert_eq!(colors.len(), 24, "as many phones, as many colors");
         assert_eq!(free_color(&all, None), "Blue", "then they start again");
         assert_eq!(free_color(&all, Some("Teal")), "Teal");
         let gone = all.remove(3).color;

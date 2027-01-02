@@ -135,6 +135,12 @@ class Main : Activity() {
         if (failed > 0) model.say(if (failed == 1) "One thing could not be read." else "$failed things could not be read.")
     }
 
+    /** Puts what just arrived back around the globe, to choose who gets it next. */
+    private fun sendOn() {
+        model.say("Getting it ready", false)
+        desk.files.take(stage.landed.mapNotNull { it.item.uri }) { items, failed -> model.say(""); came(items, failed) }
+    }
+
     /** What another app shares with Tachyon. Nothing is sent until the person presses Send. */
     private fun shared(from: Intent?) {
         if (from == null || from.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
@@ -219,10 +225,16 @@ class Main : Activity() {
         val now = listOf(flying, stage.answer, model.percent >= 100, model.arrived, target?.id, model.who, model.canSend, model.devices.size, model.receiving, model.saving).toString()
         if (now == buttons) return
         buttons = now
+        // Folders are moved as a whole, so only files can be picked up again.
+        val again = target != null && stage.landed.isNotEmpty() && stage.landed.all { it.item.uri != null }
         with(p) {
             fill(actions, when {
                 flying -> listOf(button("Cancel") { model.cancelSend() }.share().on(stage.answer != Stage.Answer.NO && model.percent < 100))
-                model.arrived -> listOf(button("Show in Files", true) { reveal() }.share(), button("Clear") { model.putAway() })
+                model.arrived -> listOfNotNull(
+                    button("Show in Files", !again) { reveal() }.share(),
+                    if (again) button("Send on", true) { sendOn() }.share() else null,
+                    button("Clear") { model.putAway() },
+                )
                 else -> listOfNotNull(
                     button("+") { add() }.apply { textSize = 22f; contentDescription = "Add" }.on(!model.receiving && !model.saving),
                     button(if (target == null) "Pair a device" else "Send to ${model.who}", true) { if (target == null) model.pair(true) else model.send() }.share().on(target == null || model.canSend),

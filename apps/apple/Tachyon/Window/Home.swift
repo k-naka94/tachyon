@@ -155,14 +155,16 @@ struct Home: View {
     private func above(_ top: CGFloat) -> some View {
         ZStack(alignment: .top) {
             let words = dropping ? "Let go to drop it in" : model.title
+            // In a small window it goes under the buttons at the top instead of behind them.
+            let low = stage.width < (model.party ? 940 : 760)
             if !words.isEmpty {
                 Text(verbatim: words).font(.system(size: 24, weight: .semibold)).foregroundStyle(Color(hex: 0xf6f3fc))
-                    .multilineTextAlignment(.center).lineLimit(2).padding(.horizontal, 64).padding(.top, 12).allowsHitTesting(false)
+                    .multilineTextAlignment(.center).lineLimit(2).padding(.horizontal, low ? 20 : 64).padding(.top, low ? 50 : 12).allowsHitTesting(false)
             }
-            if model.parts.count > 1, model.offer == nil, !model.pairing { parts.padding(.top, words.isEmpty ? 2 : 56).allowsHitTesting(false) }
+            if model.parts.count > 1, model.offer == nil, !model.pairing { parts.padding(.top, words.isEmpty ? 2 : low ? 92 : 56).allowsHitTesting(false) }
             HStack {
                 Spacer()
-                if model.party { Button(model.guests.isEmpty ? "Party" : "Party, \(model.guests.count)") { model.showParty() }.buttonStyle(Glass(main: true)) }
+                if model.party { Button(model.crowd.isEmpty ? "Party" : "Party, \(model.crowd.count)") { model.showParty() }.buttonStyle(Glass(main: true)) }
                 Button("Devices") { model.pairing.toggle() }.buttonStyle(Glass())
                 Button { desk.sound.on.toggle() } label: { Image(systemName: desk.sound.on ? "speaker.wave.2.fill" : "speaker.slash.fill").font(.system(size: 14)) }
                     .buttonStyle(RoundGlass()).accessibilityLabel("Sounds").accessibilityValue(desk.sound.on ? "On" : "Off")
@@ -200,11 +202,40 @@ struct Home: View {
             Text(verbatim: Model.about(offer)).font(.system(size: 14)).foregroundStyle(Color(hex: 0xcfc8dd)).lineLimit(4)
             HStack(spacing: 10) {
                 Button { model.decide(false) } label: { Text("Decline").frame(maxWidth: .infinity) }.buttonStyle(Glass())
-                Button { model.decide(true) } label: { Text("Accept").frame(maxWidth: .infinity) }.buttonStyle(Glass(main: true))
+                Button { model.decide(true) } label: { Text(model.passing ? "Accept and send" : "Accept").frame(maxWidth: .infinity) }.buttonStyle(Glass(main: true)).disabled(model.passing && model.passTo.isEmpty)
             }.padding(.top, 8)
+            if model.passing { passing }
+            else if !model.others.isEmpty { Button { model.passOn() } label: { Text("Accept and pass on").frame(maxWidth: .infinity) }.buttonStyle(Glass()) }
         }
         .multilineTextAlignment(.center)
         .padding(20).frame(maxWidth: 380).card()
+    }
+
+    /// Who else gets it.
+    private var passing: some View {
+        VStack(spacing: 2) {
+            HStack {
+                Text("Who else gets it?").font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
+                Spacer(minLength: 8)
+                if model.others.count > 1 { Button(model.passTo.count == model.others.count ? "None" : "Everyone") { model.passAll() }.buttonStyle(.plain).font(.system(size: 14)).foregroundStyle(Color(hex: 0xcdbcf7)) }
+            }.padding(.top, 6)
+            let rows = VStack(spacing: 2) {
+                ForEach(model.others) { device in
+                    let on = model.passTo.contains(device.id)
+                    Button { model.pass(device.id) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 21)).foregroundStyle(Color(hex: on ? 0xa07bf0 : 0x8f889e))
+                            Dot(tint: device.tint, near: true)
+                            Text(verbatim: device.name).font(.system(size: 15)).foregroundStyle(Color(hex: 0xf4f1fa)).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 38).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Also send to \(device.name)").accessibilityValue(on ? "On" : "Off")
+                }
+            }
+            if model.others.count > 5 { ScrollView { rows }.frame(height: 210) } else { rows }
+        }
     }
 
     // MARK: the bar
@@ -237,7 +268,7 @@ struct Home: View {
     private var adders: some View {
         #if os(macOS)
         Button("Add files", action: add).buttonStyle(Glass()).disabled(stage.phase == .flight)
-        Button("Paste") { desk.paste() }.buttonStyle(Glass()).disabled(stage.phase == .flight)
+        if model.arrived.isEmpty { Button("Paste") { desk.paste() }.buttonStyle(Glass()).disabled(stage.phase == .flight) }
         #else
         Menu {
             Button { desk.swapping = false; photos = true } label: { Label("Photos and videos", systemImage: "photo.on.rectangle") }
@@ -259,28 +290,48 @@ struct Home: View {
             Button { desk.reveal(model.arrived) } label: { Text(Self.reveal).frame(maxWidth: wide ? .infinity : nil) }.buttonStyle(Glass())
             Button("Clear") { model.putAway(); desk.tidy() }.buttonStyle(Glass())
         } else {
-            Button { model.target == nil ? model.meet() : model.send() } label: {
-                Text(verbatim: model.target == nil ? model.toParty ? "Invite friends" : "Pair a device" : "Send to \(model.who)").truncationMode(.middle).frame(maxWidth: wide ? .infinity : 200).fixedSize(horizontal: !wide, vertical: false)
-            }
-            .buttonStyle(Glass(main: true)).disabled(model.target != nil && !model.canSend)
-            if !model.devices.isEmpty {
-                Button { picking.toggle() } label: { Image(systemName: "chevron.down") }
-                    .buttonStyle(Glass()).fixedSize().accessibilityLabel("Choose a device")
-                    .popover(isPresented: $picking, arrowEdge: .top) {
-                        Chooser(model: model, close: { picking = false }).presentationCompactAdaptation(.popover)
-                    }
-            }
+            sender(wide)
+            choose
+        }
+    }
+
+    private func sender(_ wide: Bool) -> some View {
+        let again = !model.arrived.isEmpty
+        return Button { model.target == nil ? model.meet() : again ? model.sendOn() : model.send() } label: {
+            Text(verbatim: model.target == nil ? model.toParty ? "Invite friends" : "Pair a device" : "Send to \(model.who)").truncationMode(.middle).frame(maxWidth: wide ? (.infinity) : again ? 170 : 200).fixedSize(horizontal: !wide, vertical: false)
+        }
+        .buttonStyle(Glass(main: true)).disabled(model.target != nil && !(again ? !model.receiving : model.canSend))
+    }
+
+    @ViewBuilder
+    private var choose: some View {
+        if !model.devices.isEmpty {
+            Button { picking.toggle() } label: { Image(systemName: "chevron.down") }
+                .buttonStyle(Glass()).fixedSize().accessibilityLabel("Choose a device")
+                .popover(isPresented: $picking, arrowEdge: .top) {
+                    Chooser(model: model, close: { picking = false }).presentationCompactAdaptation(.popover)
+                }
         }
     }
 
     @ViewBuilder
     private func bar(_ wide: Bool) -> some View {
+        // What arrived can go straight back into the globe.
+        let again = stage.phase == .hold && !model.arrived.isEmpty && model.arrivedAll
         if wide {
-            HStack(spacing: 8) { adders; status; actions(false) }.padding(.horizontal, 14).frame(height: 70)
+            HStack(spacing: 8) {
+                adders
+                status
+                actions(false)
+                if again { sender(false); choose }
+            }.padding(.horizontal, 14).frame(height: 70)
         } else {
             VStack(spacing: 10) {
                 status
-                HStack(spacing: 8) { adders; actions(true) }
+                if stage.phase == .hold, !model.arrived.isEmpty {
+                    HStack(spacing: 8) { actions(false) }
+                    if again { HStack(spacing: 8) { sender(true); choose } }
+                } else { HStack(spacing: 8) { adders; actions(true) } }
             }.padding(.horizontal, 14).padding(.vertical, 12)
         }
     }
@@ -298,7 +349,7 @@ private struct Chooser: View {
                     .font(.system(size: 13)).foregroundStyle(Color(hex: 0xb7b0c6)).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 8).padding(.bottom, 6)
             }
             if model.party { everyone }
-            let rows = VStack(spacing: 2) { ForEach(model.devices) { row($0) } }
+            let rows = VStack(spacing: 2) { ForEach(model.choices) { row($0) } }
             if model.devices.count > 6 { ScrollView { rows }.frame(height: 290) } else { rows }
             Button { close(); model.pairing = true } label: { Text("Manage devices").foregroundStyle(Color(hex: 0xcdbcf7)).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).padding(.horizontal, 8).contentShape(Rectangle()) }.buttonStyle(.plain)
         }
@@ -311,7 +362,7 @@ private struct Chooser: View {
                 Image(systemName: model.toParty ? "checkmark.circle.fill" : "circle").font(.system(size: 21)).foregroundStyle(Color(hex: model.toParty ? 0xa07bf0 : 0x8f889e)).frame(width: 36)
                 Text("Everyone at the party").fontWeight(.medium).foregroundStyle(Color(hex: 0xf4f1fa))
                 Spacer(minLength: 6)
-                Text("\(model.guests.filter(\.near).count)").font(.system(size: 12)).foregroundStyle(Color(hex: 0xcdbcf7)).padding(.trailing, 6)
+                Text("\(model.crowd.count)").font(.system(size: 12)).foregroundStyle(Color(hex: 0xcdbcf7)).padding(.trailing, 6)
             }
             .frame(maxWidth: .infinity, minHeight: 40).contentShape(Rectangle())
         }
