@@ -24,7 +24,7 @@ pub use identity::{DeviceId, Identity};
 pub use names::printable;
 pub use nearby::{Card, Found, Nearby, Sighting};
 pub use pairing::{join_pairing, new_code};
-pub use phone::{Phone, PhoneEvents, Phones, SITE};
+pub use phone::{my_address, picture, Phone, PhoneEvents, Phones, SITE};
 pub use receive::{Decision, Offer, Receiver, ReceiverEvents, REPLACED};
 pub use send::{send, send_to_phone, Progress, SendError, SendOptions, LOST};
 pub use store::{Peer, Store};

@@ -6,6 +6,8 @@ mkdir -p "$out/sounds"
 cp "$here"/src/* "$here"/icons/*.png "$out/"
 cp "$root"/apps/sounds/*.wav "$out/sounds/"
 cp "$root/LICENSE" "$out/LICENSE.txt"
+# The code reader (jsqr.js) comes with its own license.
+sed -n '/^jsQR /,$p' "$root/CREDITS.txt" > "$out/jsqr-license.txt"
 {
     printf '#version 300 es\nprecision highp float;\nprecision highp int;\nin vec2 at;\nout vec4 fragColor;\n'
     printf 'uniform float t,flow,lit,lens,hawk,radius,ratio,progress,grainy;\nuniform vec2 size,center;\nuniform vec4 tint,purple;\n'

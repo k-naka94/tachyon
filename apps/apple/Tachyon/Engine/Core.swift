@@ -4,6 +4,11 @@ struct Device: Decodable, Identifiable, Equatable, Sendable {
     var id: String
     var name: String
     var near: Bool
+    /// Only here for the party, and who let them in if it wasn't this computer.
+    var guest: Bool?
+    var by: String?
+
+    var isGuest: Bool { guest == true }
 }
 
 struct Stranger: Decodable, Identifiable, Equatable, Sendable {
@@ -46,12 +51,13 @@ struct Event: Decodable, Sendable {
     var names: [String] = [], rows: [String] = [], places: [String] = []
     var paired: [Device] = [], others: [Stranger] = []
     var parts: [Part] = [], missing: [String] = []
+    var on = false, invites = true, by = ""
     var service = "", instance = "", record: [String: String] = [:]
 
     private enum Key: String, CodingKey {
         case kind = "is", topLevel = "top_level"
         case id, name, from, text, folder, code, address, why, seconds, count, files, port
-        case offer, done, total, bytes, names, rows, places, paired, others, service, instance, speed, pull, rise, parts, missing
+        case offer, done, total, bytes, names, rows, places, paired, others, service, instance, speed, pull, rise, parts, missing, on, invites, by
     }
 
     init(from decoder: Decoder) throws {
@@ -65,6 +71,7 @@ struct Event: Decodable, Sendable {
         read(.others, &others); read(.service, &service); read(.instance, &instance); read(.text, &record)
         read(.speed, &speed); read(.pull, &pull); read(.rise, &rise)
         read(.parts, &parts); read(.missing, &missing)
+        read(.on, &on); read(.invites, &invites); read(.by, &by)
     }
 }
 

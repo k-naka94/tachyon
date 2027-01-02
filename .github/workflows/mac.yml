@@ -42,7 +42,7 @@ jobs:
           home.mkdir(parents=True, exist_ok=True)
           (home / "phones.json").write_text(json.dumps([{"id": os.urandom(32).hex(), "name": n, "key": "04" + os.urandom(64).hex()} for n in ("Ann", "Ben's iPhone", "Cat")]))
           P
-          for page in list scan pick; do
+          for page in list scan pick party; do
             pkill -x Tachyon; sleep 2
             open /tmp/Tachyon.app --args -show $page; sleep 8
             screencapture -x shots/mac-$page.png || true

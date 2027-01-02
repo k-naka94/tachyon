@@ -2,6 +2,12 @@ Send files, folders, photos and text straight between your own devices, over you
 
 New in this version:
 
+- Parties, for friends who are only here today. On a Mac or Linux computer, choose Devices, then Start a party. Friends join by pointing their phone's camera at the code, with nothing to install, and they can invite others. Everyone connects straight to your computer, and one Send reaches them all.
+- You see who is there and who invited them, can remove anyone, and can stop friends from inviting. When the party ends, everyone who joined is forgotten.
+- The codes are easier for cameras to read.
+
+New since 1.1:
+
 - Several phones can pair with one computer from the same code, and they all stay paired.
 - One iPhone can pair with several computers.
 - You can send to several devices at once. Each one accepts or declines for itself.

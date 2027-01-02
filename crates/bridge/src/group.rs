@@ -221,6 +221,7 @@ fn names(lines: &[&Line]) -> String {
     match &all[..] {
         [] => String::new(),
         [one] => (*one).into(),
+        [a, b, rest @ ..] if rest.len() > 1 => format!("{a}, {b} and {} others", rest.len()),
         [most @ .., last] => format!("{} and {last}", most.join(", ")),
     }
 }

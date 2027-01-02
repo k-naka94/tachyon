@@ -62,6 +62,19 @@ with several computers: in Tachyon on the iPhone, add a computer and scan its co
 one device, pick them in the menu beside Send. Each one gets its own direct connection and accepts or
 declines for itself.
 
+## A party
+
+For friends who are only here today. On a Mac or Linux computer, choose Devices, then Start a party.
+Friends on the same Wi-Fi point their phone's camera at the code (iOS 26.4 or newer, or Chrome on
+Android) and join from the browser, with nothing to install. Anyone who is in can show a code that lets
+in the next person.
+
+- An invitation is all a guest passes on. Everyone connects straight to your computer, which sends to
+  all of them at the same time. Guests can send things to you, but not to each other.
+- You see who is there and who invited them, can remove anyone, and can stop guests from inviting.
+- Guests are kept only in memory. They are forgotten when the party ends, when Tachyon closes, or after
+  12 hours.
+
 ## How it stays safe
 
 - Devices pair once, with a code that runs out. While it is open, one code can pair several
@@ -72,7 +85,7 @@ declines for itself.
 - Files are saved only inside the chosen folder. They never replace a file you have, and the
   app never opens a received file.
 - There is no account, cloud service or tracking. It listens on TCP port 47810, and only while
-  it is open. UDP port 47810 is open only while an iPhone is paired or being paired.
+  it is open. UDP port 47810 is open only while an iPhone is paired or being paired, or during a party.
 - An iPhone uses a web page, which talks straight to your computer. The website only hands out
   the page and never sees your files. The code you scan carries the computer's fingerprint and a
   random word that works for a short time and for at most 12 iPhones. After that, the iPhone proves itself with a key that can't be copied off it.

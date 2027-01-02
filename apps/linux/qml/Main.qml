@@ -12,8 +12,13 @@ Window {
 
     property var devices: []
     property var to: []                // the ids of the chosen devices
-    readonly property var targets: devices.filter(d => to.includes(d.id))
-    readonly property string who: targets.length === 1 ? targets[0].name : targets.length ? targets.length + " devices" : "the other device"
+    // Everyone who is at the party when Send is pressed.
+    property bool party: false
+    property bool toParty: false
+    property bool partyNext: false     // back to everyone after a second try for a few of them
+    readonly property var guests: devices.filter(d => d.guest)
+    readonly property var targets: toParty ? guests.filter(d => d.near) : devices.filter(d => to.includes(d.id))
+    readonly property string who: toParty && targets.length !== 1 ? "the party" : targets.length === 1 ? targets[0].name : targets.length ? targets.length + " devices" : "the other device"
     property var parts: []             // how each one is doing, when sending to several
     property string note: ""
     property int left: 0
@@ -37,7 +42,7 @@ Window {
     function paste() { const got = link.paste(); got.length ? add(got) : note = "There is nothing to paste yet. Copy something first." }
     function send() {
         if (stage.phase !== "hold" || !stage.count) return
-        if (!targets.length) { pair.open(); return }
+        if (!targets.length) { pair.open(toParty ? "party" : ""); return }
         note = ""; parts = []; speed = ""; left = 0; found()
         link.run({ do: "send", to: targets.map(d => d.id), paths: stage.paths() })
         stage.send(); sound.play("send")
@@ -105,7 +110,7 @@ Window {
             case "devices":
                 win.devices = e.paired; pair.others = e.others
                 win.to = win.to.filter(id => e.paired.some(d => d.id === id))
-                if (!win.to.length && e.paired.length) win.to = [(e.paired.find(d => d.near) || e.paired[0]).id]
+                if (!win.to.length && e.paired.length) win.to = [(e.paired.find(d => d.near && !d.guest) || e.paired[0]).id]
                 break
             case "ready": win.folderName = e.folder.split("/").pop(); break
             case "trouble": win.note = e.text; if (pair.visible) pair.problem = e.text; break
@@ -121,7 +126,7 @@ Window {
                 if (stage.phase === "flight" && stage.answer !== "no" && !(win.lost && Date.now() - win.lostAt < 2500)) sound.play("back")
                 win.found(); sound.pull(0, 0); stage.progress = -1; win.left = 0; stage.reply(false, e.text); win.note = e.text
                 // The next Send is only for those who missed it.
-                if (e.why === "some") win.to = e.missing
+                if (e.why === "some") { win.to = e.missing; win.partyNext = win.partyNext || win.toParty; win.toParty = false }
                 partsRest.restart(); break
             case "offer":
                 win.offers = win.offers.concat([e]); sound.play("offer")
@@ -147,6 +152,11 @@ Window {
                 break
             case "code": pair.code = e.code; pair.address = e.address || ""; codeEnds.interval = e.seconds * 1000; codeEnds.restart(); break
             case "invite": pair.rows = e.rows; inviteEnds.interval = e.seconds * 1000; inviteEnds.restart(); break
+            case "party":
+                if (e.on !== win.party) { win.party = e.on; win.toParty = e.on; win.partyNext = false; if (!e.on) { pair.partyRows = []; win.note = "The party is over. Everyone who joined it is forgotten."; quiet.restart() } }
+                pair.invites = e.invites; break
+            case "party_code": pair.problem = ""; pair.partyRows = e.rows; break
+            case "joined": win.note = e.name + " is here" + (e.by ? ", invited by " + e.by : "") + "."; quiet.restart(); break
             case "code_closed": pair.code = ""; break
             case "paired":
                 // A code stays on screen, because more devices can use it. Nothing is chosen behind your back.
@@ -172,7 +182,7 @@ Window {
     Connections { target: sound; function onOnChanged() { win.hum() } }
     Binding { target: link; property: "busy"; value: stage.phase === "flight" || win.receiving }
     Timer { id: quiet; interval: 5000; onTriggered: win.note = "" }
-    Timer { id: sentPause; interval: 900; onTriggered: { win.sentTo = win.who; win.parts = []; stage.finish(); stage.progress = -1; sound.pull(0, 0); sound.play("done"); sentNote.restart() } }
+    Timer { id: sentPause; interval: 900; onTriggered: { win.sentTo = win.toParty && win.targets.length !== 1 ? "everyone's phone" : win.who; if (win.partyNext) { win.partyNext = false; win.toParty = win.party } win.parts = []; stage.finish(); stage.progress = -1; sound.pull(0, 0); sound.play("done"); sentNote.restart() } }
     Timer {
         id: gaveUp
         property string from: ""
@@ -263,7 +273,7 @@ Window {
             }
         }
         MouseArea { anchors.fill: parent; visible: pair.visible; z: 790; onPressed: pair.visible = false }
-        Devices { id: pair; objectName: "pair"; visible: false; devices: win.devices; anchors.centerIn: stage; z: 800; onClosed: visible = false }
+        Devices { id: pair; objectName: "pair"; visible: false; devices: win.devices.filter(d => !d.guest); guests: win.guests; party: win.party; anchors.centerIn: stage; z: 800; onClosed: visible = false }
 
         Preview {
             id: preview
@@ -276,7 +286,8 @@ Window {
             onLocated: link.show([item.path])
         }
 
-        PushButton { objectName: "devices"; text: "Devices"; implicitHeight: 40; anchors.right: parent.right; anchors.rightMargin: 64; y: 16; z: 600; visible: !preview.open; onClicked: pair.visible ? pair.visible = false : pair.open() }
+        PushButton { objectName: "partying"; visible: win.party && !preview.open; main: true; text: win.guests.length ? "Party, " + win.guests.length : "Party"; implicitHeight: 40; anchors.right: devicesButton.left; anchors.rightMargin: 8; y: 16; z: 600; onClicked: pair.visible && pair.page === "party" ? pair.visible = false : pair.open("party") }
+        PushButton { id: devicesButton; objectName: "devices"; text: "Devices"; implicitHeight: 40; anchors.right: parent.right; anchors.rightMargin: 64; y: 16; z: 600; visible: !preview.open; onClicked: pair.visible ? pair.visible = false : pair.open() }
         SoundButton { x: parent.width - width - 16; y: 16; z: 600; visible: !preview.open }
 
         // ---- bottom bar ----
@@ -304,7 +315,7 @@ Window {
                 PushButton { visible: win.arrivedPaths.length > 0 && stage.phase === "hold"; text: "Show in folder"; onClicked: link.show(win.arrivedPaths) }
                 PushButton { visible: win.arrivedPaths.length > 0 && stage.phase === "hold"; text: "Clear"; onClicked: { win.arrivedPaths = []; stage.forget() } }
                 PushButton { visible: stage.phase === "flight"; text: "Cancel"; enabled: stage.answer !== "no" && stage.progress < 1; onClicked: link.run({ do: "cancel" }) }
-                PushButton { objectName: "send"; visible: stage.phase === "hold" && !win.arrivedPaths.length; main: true; enabled: !win.targets.length || stage.count > 0 && !win.receiving; width: Math.min(implicitWidth, 230); text: win.targets.length ? "Send to " + win.who : "Pair a device"; onClicked: win.targets.length ? win.send() : pair.open() }
+                PushButton { objectName: "send"; visible: stage.phase === "hold" && !win.arrivedPaths.length; main: true; enabled: !win.targets.length || stage.count > 0 && !win.receiving; width: Math.min(implicitWidth, 230); text: win.targets.length ? "Send to " + win.who : win.toParty ? "Invite friends" : "Pair a device"; onClicked: win.targets.length ? win.send() : pair.open(win.toParty ? "party" : "") }
                 PushButton { visible: stage.phase === "hold" && win.devices.length > 0 && !win.arrivedPaths.length; text: "▾"; Accessible.name: "Choose a device"; onClicked: menu.visible = !menu.visible }
             }
         }
@@ -318,6 +329,13 @@ Window {
                 id: list
                 x: 8; y: 8; width: parent.width - 16
                 Text { visible: win.devices.length > 1; width: parent.width; leftPadding: 10; rightPadding: 10; topPadding: 6; bottomPadding: 8; wrapMode: Text.Wrap; text: "Click a name to send only there, or the circles to send to several."; color: "#b7b0c6"; font.pixelSize: 13 }
+                Rectangle {
+                    width: list.width; height: 44; radius: 10; visible: win.party; color: all.containsMouse ? "#1effffff" : "transparent"
+                    Rectangle { x: 8; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24; radius: 12; color: win.toParty ? "#8a5ce6" : "transparent"; border.width: 2; border.color: win.toParty ? "#8a5ce6" : "#66ffffff"; Text { anchors.centerIn: parent; visible: win.toParty; text: "✓"; color: "#ffffff"; font.pixelSize: 14; font.weight: Font.Bold } }
+                    Text { x: 42; anchors.verticalCenter: parent.verticalCenter; text: "Everyone at the party"; color: "#f4f1fa"; font.pixelSize: 15; font.weight: Font.Medium }
+                    Text { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: win.guests.filter(d => d.near).length; color: "#cdbcf7"; font.pixelSize: 13 }
+                    MouseArea { id: all; objectName: "everyone"; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { win.toParty = true; win.partyNext = false; menu.visible = false } }
+                }
                 Flickable {
                     width: parent.width; height: Math.min(contentHeight, 44 * 6.5); contentHeight: rows.implicitHeight; clip: true; boundsBehavior: Flickable.StopAtBounds
                     Column {
@@ -328,9 +346,9 @@ Window {
                     Rectangle {
                         id: line
                         required property var modelData
-                        readonly property bool chosen: win.to.includes(modelData.id)
+                        readonly property bool chosen: !win.toParty && win.to.includes(modelData.id)
                         width: rows.width; height: 44; radius: 10; color: pick.containsMouse ? "#1effffff" : "transparent"
-                        MouseArea { id: pick; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { win.to = [line.modelData.id]; menu.visible = false } }
+                        MouseArea { id: pick; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { win.toParty = false; win.partyNext = false; win.to = [line.modelData.id]; menu.visible = false } }
                         Rectangle {
                             id: tick
                             x: 8; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24; radius: 12; visible: win.devices.length > 1
@@ -340,7 +358,7 @@ Window {
                             MouseArea {
                                 id: hover
                                 anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                onClicked: { const id = line.modelData.id; if (!line.chosen) win.to = win.to.concat([id]); else if (win.to.length > 1) win.to = win.to.filter(x => x !== id) }
+                                onClicked: { const id = line.modelData.id; win.partyNext = false; if (win.toParty) { win.toParty = false; win.to = [id] } else if (!line.chosen) win.to = win.to.concat([id]); else if (win.to.length > 1) win.to = win.to.filter(x => x !== id) }
                             }
                         }
                         Text { x: tick.visible ? 42 : 14; width: parent.width - x - 84; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: line.modelData.name; color: "#f4f1fa"; font.pixelSize: 15; textFormat: Text.PlainText }

@@ -1,6 +1,7 @@
 import QtQuick
 
-// The code an iPhone scans, drawn as stars around a black hole. It stays dark on light, keeps its
+// The code an iPhone scans, drawn around a black hole. Its squares touch, because
+// cameras read those more reliably than round dots. It stays dark on light, keeps its
 // three corner marks, and has enough spare squares to lose the ones under the globe.
 Rectangle {
     id: paper
@@ -26,7 +27,7 @@ Rectangle {
                 if (rows[y][x] !== "1" || eye(x, y)) continue
                 const px = edge + (x + .5) * d, py = edge + (y + .5) * d
                 if (Math.hypot(px - mid, py - mid) < hole) continue
-                c.beginPath(); c.arc(px, py, d * .5, 0, 2 * Math.PI); c.fill()
+                c.beginPath(); c.roundedRect(px - d * .51, py - d * .51, d * 1.02, d * 1.02, d * .2, d * .2); c.fill()
             }
             // The corner marks: small black holes with their own ring.
             for (const [x, y] of [[0, 0], [n - 7, 0], [0, n - 7]]) {

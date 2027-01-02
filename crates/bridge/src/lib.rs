@@ -21,9 +21,9 @@ use group::{Group, Part};
 use pace::{Beat, Pace};
 use serde::{Deserialize, Deserializer, Serialize};
 use tachyon_core::{
-    join_pairing, new_code, printable, send, send_to_phone, Decision, DeviceId, Found, Nearby,
-    Offer, Peer, Phone, PhoneEvents, Phones, Progress, Receiver, ReceiverEvents, SendError,
-    SendOptions, Sighting, Store, DEFAULT_PORT, LOST, REPLACED, SITE,
+    join_pairing, my_address, new_code, picture, printable, send, send_to_phone, Decision,
+    DeviceId, Found, Nearby, Offer, Peer, Phone, PhoneEvents, Phones, Progress, Receiver,
+    ReceiverEvents, SendError, SendOptions, Sighting, Store, DEFAULT_PORT, LOST, REPLACED, SITE,
 };
 use tokio::{
     runtime::Runtime,
@@ -77,6 +77,15 @@ pub enum Command {
     /// Shows a code for a phone's camera.
     InvitePhone,
     EndInvite,
+    /// Lets guests in until it ends. Nothing about them is saved.
+    StartParty,
+    EndParty,
+    /// Whether guests may let in others.
+    PartyInvites {
+        on: bool,
+    },
+    /// Asks for the code to show. Ask again every few minutes while it is on screen.
+    PartyCode,
     Pair {
         at: String,
         code: String,
@@ -114,6 +123,10 @@ pub struct Device {
     pub near: bool,
     /// Uses the web app, so it can only be reached while that is open.
     pub phone: bool,
+    /// Only here for the party.
+    pub guest: bool,
+    /// Which guest let this one in, if it wasn't this computer.
+    pub by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -211,6 +224,20 @@ pub enum Event {
         rows: Vec<String>,
         seconds: u64,
     },
+    /// Whether there is a party, and whether guests may let in others.
+    Party {
+        on: bool,
+        invites: bool,
+    },
+    PartyCode {
+        link: String,
+        rows: Vec<String>,
+    },
+    Joined {
+        id: DeviceId,
+        name: String,
+        by: Option<String>,
+    },
     /// What to publish with the system's own discovery. Replaces the one before.
     Announce {
         service: &'static str,
@@ -258,14 +285,21 @@ impl Shared {
                 name: p.name.clone(),
                 near: found.values().any(|f| f.is(&p.id)),
                 phone: false,
+                guest: false,
+                by: None,
             })
             .collect();
         if let Some(phones) = self.phones() {
-            paired.extend(phones.all().into_iter().map(|p| Device {
-                near: phones.is_here(&p.id),
-                id: p.id,
-                name: p.name,
-                phone: true,
+            paired.extend(phones.all().into_iter().map(|p| {
+                let guest = phones.guest(&p.id);
+                Device {
+                    near: phones.is_here(&p.id),
+                    id: p.id,
+                    name: p.name,
+                    phone: true,
+                    guest: guest.is_some(),
+                    by: guest.flatten(),
+                }
             }));
         }
         let mut others: Vec<_> = found
@@ -319,6 +353,24 @@ impl PhoneEvents for Window {
     fn paired(&self, phone: &Phone) {
         let (id, name) = (phone.id, phone.name.clone());
         (self.0.tell)(Event::Paired { id, name });
+        self.0.devices();
+    }
+
+    fn joined(&self, guest: &Phone, by: Option<&str>) {
+        (self.0.tell)(Event::Joined {
+            id: guest.id,
+            name: guest.name.clone(),
+            by: by.map(Into::into),
+        });
+        self.0.devices();
+    }
+
+    fn party(&self) {
+        let party = self.0.phones().and_then(|p| p.party());
+        (self.0.tell)(Event::Party {
+            on: party.is_some(),
+            invites: party.unwrap_or(true),
+        });
         self.0.devices();
     }
 
@@ -599,6 +651,24 @@ impl App {
                     phones.end_invite();
                 }
             }
+            Command::StartParty | Command::PartyCode => {
+                let begin = matches!(command, Command::StartParty);
+                if let Err(e) = self.party_code(begin) {
+                    tell(Event::NotPaired {
+                        text: sentence(&format!("{e:#}")),
+                    });
+                }
+            }
+            Command::PartyInvites { on } => {
+                if let Some(phones) = self.shared.phones() {
+                    phones.let_guests_invite(on);
+                }
+            }
+            Command::EndParty => {
+                if let Some(phones) = self.shared.phones() {
+                    phones.end_party();
+                }
+            }
             Command::Pair { at, code } => self.pair(at, code),
             Command::Seen { key, at, text } => {
                 let found = Found::read(key.clone(), at, |k| text.get(k).cloned());
@@ -642,17 +712,24 @@ impl App {
         let phones = phones.context("this device isn't listening")?;
         let at = my_address().context("this device isn't on a network")?;
         let link = phones.invite(at, PHONE_TIME)?;
-        let code = qrcode::QrCode::with_error_correction_level(&link, qrcode::EcLevel::Q)?;
-        let colors = code.to_colors();
-        let row = |row: &[qrcode::Color]| {
-            let dot = |c: &qrcode::Color| c.select('1', '0');
-            row.iter().map(dot).collect()
-        };
         (self.shared.tell)(Event::Invite {
+            rows: picture(&link)?,
             link,
-            rows: colors.chunks(code.width()).map(row).collect(),
             seconds: PHONE_TIME.as_secs(),
         });
+        Ok(())
+    }
+
+    fn party_code(&self, begin: bool) -> Result<()> {
+        let phones = self.shared.phones();
+        let phones = phones.context("this device isn't listening")?;
+        let at = my_address().context("this device isn't on a network")?;
+        if begin {
+            phones.start_party();
+        }
+        let link = phones.party_code(at)?;
+        let rows = picture(&link)?;
+        (self.shared.tell)(Event::PartyCode { link, rows });
         Ok(())
     }
 
@@ -870,14 +947,6 @@ fn address(text: &str) -> Result<SocketAddr> {
         .parse()
         .with_context(|| format!("{text} isn't an address like 192.168.1.20"))?;
     Ok(SocketAddr::new(ip, DEFAULT_PORT))
-}
-
-/// This device's address on the local network. Choosing a route sends nothing.
-fn my_address() -> Option<IpAddr> {
-    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("192.0.2.1:9").ok()?;
-    let ip = socket.local_addr().ok()?.ip();
-    (!ip.is_unspecified()).then_some(ip)
 }
 
 /// The name other devices can look this one up by.

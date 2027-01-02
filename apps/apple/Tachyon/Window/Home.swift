@@ -31,7 +31,7 @@ struct Home: View {
             .onAppear {
                 stage.calm = calm; desk.hum(phase == .active)
                 // For the build's own screenshots: open -a Tachyon --args -show scan
-                if let page = UserDefaults.standard.string(forKey: "show") { if page == "pick" { picking = true } else { model.pairing = true; if page == "scan" { model.turnTo(.scan) } } }
+                if let page = UserDefaults.standard.string(forKey: "show") { if page == "pick" { picking = true } else { model.pairing = true; if page == "scan" { model.turnTo(.scan) }; if page == "party" { model.turnTo(.party) } } }
             }
             .onChange(of: calm) { stage.calm = calm }
             .onChange(of: phase) { desk.moved(to: phase) }
@@ -137,7 +137,7 @@ struct Home: View {
         .overlay {
             if model.pairing {
                 Color.black.opacity(0.001).onTapGesture { model.pairing = false }
-                Pairing(model: model, name: .constant(""), copy: desk.copy).frame(width: 440).card()
+                Pairing(model: model, name: .constant(""), copy: desk.copy).frame(width: model.page == .party ? 680 : 440).card()
             }
         }
         #endif
@@ -160,6 +160,7 @@ struct Home: View {
             if model.parts.count > 1, model.offer == nil, !model.pairing { parts.padding(.top, words.isEmpty ? 2 : 56).allowsHitTesting(false) }
             HStack {
                 Spacer()
+                if model.party { Button(model.guests.isEmpty ? "Party" : "Party, \(model.guests.count)") { model.showParty() }.buttonStyle(Glass(main: true)) }
                 Button("Devices") { model.pairing.toggle() }.buttonStyle(Glass())
                 Button { desk.sound.on.toggle() } label: { Image(systemName: desk.sound.on ? "speaker.wave.2.fill" : "speaker.slash.fill").font(.system(size: 14)) }
                     .buttonStyle(RoundGlass()).accessibilityLabel("Sounds").accessibilityValue(desk.sound.on ? "On" : "Off")
@@ -251,8 +252,8 @@ struct Home: View {
             Button { desk.reveal(model.arrived) } label: { Text(Self.reveal).frame(maxWidth: wide ? .infinity : nil) }.buttonStyle(Glass())
             Button("Clear") { model.putAway(); desk.tidy() }.buttonStyle(Glass())
         } else {
-            Button { model.target == nil ? model.pairing = true : model.send() } label: {
-                Text(verbatim: model.target == nil ? "Pair a device" : "Send to \(model.who)").truncationMode(.middle).frame(maxWidth: wide ? .infinity : 200).fixedSize(horizontal: !wide, vertical: false)
+            Button { model.target == nil ? model.meet() : model.send() } label: {
+                Text(verbatim: model.target == nil ? model.toParty ? "Invite friends" : "Pair a device" : "Send to \(model.who)").truncationMode(.middle).frame(maxWidth: wide ? .infinity : 200).fixedSize(horizontal: !wide, vertical: false)
             }
             .buttonStyle(Glass(main: true)).disabled(model.target != nil && !model.canSend)
             if !model.devices.isEmpty {
@@ -289,6 +290,7 @@ private struct Chooser: View {
                 Text("Choose a name to send only there, or the circles to send to several.")
                     .font(.system(size: 13)).foregroundStyle(Color(hex: 0xb7b0c6)).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 8).padding(.bottom, 6)
             }
+            if model.party { everyone }
             let rows = VStack(spacing: 2) { ForEach(model.devices) { row($0) } }
             if model.devices.count > 6 { ScrollView { rows }.frame(height: 290) } else { rows }
             Button { close(); model.pairing = true } label: { Text("Manage devices").foregroundStyle(Color(hex: 0xcdbcf7)).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).padding(.horizontal, 8).contentShape(Rectangle()) }.buttonStyle(.plain)
@@ -296,8 +298,21 @@ private struct Chooser: View {
         .font(.system(size: 15)).padding(12).frame(width: 300).background(Color(hex: 0x1c1628)).preferredColorScheme(.dark)
     }
 
+    private var everyone: some View {
+        Button { model.chooseParty(); close() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: model.toParty ? "checkmark.circle.fill" : "circle").font(.system(size: 21)).foregroundStyle(Color(hex: model.toParty ? 0xa07bf0 : 0x8f889e)).frame(width: 36)
+                Text("Everyone at the party").fontWeight(.medium).foregroundStyle(Color(hex: 0xf4f1fa))
+                Spacer(minLength: 6)
+                Text("\(model.guests.filter(\.near).count)").font(.system(size: 12)).foregroundStyle(Color(hex: 0xcdbcf7)).padding(.trailing, 6)
+            }
+            .frame(maxWidth: .infinity, minHeight: 40).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func row(_ device: Device) -> some View {
-        let chosen = model.to.contains(device.id)
+        let chosen = !model.toParty && model.to.contains(device.id)
         return HStack(spacing: 4) {
             if model.devices.count > 1 {
                 Button { model.toggle(device) } label: {

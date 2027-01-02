@@ -172,6 +172,7 @@ func run() async throws {
     await wait("leaving in the middle brings everything back", both) { b.model.stage.phase == .hold && b.model.stage.count == 1 && !b.model.busy }
 
     await dropped(root)
+    partying()
 
     // Settings that can't be used must fail softly.
     let bad = Model()
@@ -201,6 +202,38 @@ func dropped(_ root: URL) async {
     tell(m, #"{"is":"receiving","from":"Mac","done":41,"total":100}"#)
     for _ in 0..<90 { m.stage.step(1.0 / 60) }
     check(m.lost.isEmpty && m.status.hasPrefix("Back on") && m.stage.lit > 0.95 && heard == [.back], "and it comes back")
+}
+
+/// A party changes who Send is for, and leaves nothing behind.
+@MainActor
+func partying() {
+    func tell(_ m: Model, _ json: String) { m.heard(try! JSONDecoder().decode(Event.self, from: Data(json.utf8))) }
+    let m = Model()
+    let mac = #"{"id":"m","name":"Mac","near":true,"phone":false,"guest":false,"by":null}"#
+    let ann = #"{"id":"a","name":"Ann","near":true,"phone":true,"guest":true,"by":null}"#
+    let ben = #"{"id":"b","name":"Ben","near":true,"phone":true,"guest":true,"by":"Ann"}"#
+    func here(_ all: [String]) { tell(m, #"{"is":"devices","paired":[\#(all.joined(separator: ","))],"others":[]}"#) }
+    here([mac])
+    check(m.who == "Mac" && !m.party, "no party yet")
+    tell(m, #"{"is":"party","on":true,"invites":true}"#)
+    check(m.party && m.toParty && m.target == nil, "an empty party has nobody to send to")
+    here([mac, ann, ben])
+    tell(m, #"{"is":"joined","id":"b","name":"Ben","by":"Ann"}"#)
+    check(m.note == "Ben is here, invited by Ann." && m.guests.last?.by == "Ann", "it says who let whom in")
+    check(m.targets.map(\.id) == ["a", "b"] && m.who == "the party" && m.saved.map(\.id) == ["m"], "Send is for everyone at the party, and only them")
+    tell(m, #"{"is":"not_sent","text":"Ann got it. Ben declined.","why":"some","missing":["b"]}"#)
+    check(m.who == "Ben" && m.targets.count == 1, "trying again is only for those who missed it")
+    m.chooseParty()
+    check(m.who == "the party", "everyone can be chosen again")
+    m.toggle(m.devices[0])
+    check(m.who == "Mac", "and so can one device")
+    tell(m, #"{"is":"party","on":true,"invites":false}"#)
+    check(!m.invites && !m.toParty, "turning off invitations changes nothing else")
+    tell(m, #"{"is":"party","on":false,"invites":true}"#)
+    here([mac])
+    check(!m.party && m.guests.isEmpty && m.who == "Mac", "it all goes away when the party ends")
+    m.chooseParty()
+    check(!m.toParty, "a party that is over can't be chosen")
 }
 
 Task { @MainActor in

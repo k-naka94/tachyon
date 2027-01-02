@@ -24,7 +24,7 @@ ok(people(mac).length===5,'and nothing was added for it');
 const photo=root+'/photo.jpg';fs.writeFileSync(photo,require('crypto').randomBytes(5e6));mac.ev.length=0;
 const all=[...four,late];mac.do({do:'send',to:people(mac).length?people(mac).map(p=>p.id):(mac.do({do:'forget',id:'0'.repeat(64)}),await mac.see('devices')).paired.map(p=>p.id),paths:[photo]});
 await Promise.all(all.map(p=>p.waitForSelector('#offer[open]')));await Promise.all(all.map((p,i)=>p.evaluate(s=>document.querySelector(s).click(),i===2?'#offer .no':'#offer .yes')));
-let end=await mac.see('not_sent');ok(end.why==='some'&&end.missing.length===1&&/^(\w+, ){2}\w+ and \w+ got it\. Cat declined\./.test(end.text),'five phones at once: '+end.text);
+let end=await mac.see('not_sent');ok(end.why==='some'&&end.missing.length===1&&/^\w+, \w+ and 2 others got it\. Cat declined\./.test(end.text),'five phones at once: '+end.text);
 ok((await Promise.all([0,1,3,4].map(i=>all[i].waitForFunction(()=>!document.querySelector('#got').hidden).then(()=>1)))).length===4,'the four who accepted have the photo');
 mac.do({do:'send',to:end.missing,paths:[photo]});await four[2].waitForSelector('#offer[open]');await four[2].click('#offer .yes');await mac.see('sent');ok(true,'sending again reaches only the one who missed it');
 await b.close(); // Without a graphics card, many open pages slow everything down.

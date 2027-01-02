@@ -269,6 +269,7 @@ impl Receiver {
                 let _ = stream.shutdown().await;
                 Ok(())
             }
+            Hello::Code | Hello::Party { .. } => bail!("only phones use these"),
         }
     }
 

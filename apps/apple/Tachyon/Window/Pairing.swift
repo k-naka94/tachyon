@@ -18,6 +18,7 @@ struct Pairing: View {
             case .list: list
             case .scan: scan
             case .codes: codes
+            case .party: party
             }
         }
         .foregroundStyle(.white)
@@ -44,21 +45,23 @@ struct Pairing: View {
     private var list: some View {
         VStack(alignment: .leading, spacing: 14) {
             top("Devices")
-            quiet(model.devices.isEmpty ? "Nothing is paired yet. You only pair each device once, and it's saved only on this device." : "Paired devices are saved only on this device.")
-            if !model.devices.isEmpty {
+            quiet(model.saved.isEmpty ? "Nothing is paired yet. You only pair each device once, and it's saved only on this device." : "Paired devices are saved only on this device.")
+            if !model.saved.isEmpty {
                 // Long lists scroll, so the card always fits the window.
                 let rows = VStack(spacing: 0) {
-                    ForEach(model.devices) { device in row(device) }
+                    ForEach(model.saved) { device in row(device) }
                     line
                 }
-                if model.devices.count > 4 { ScrollView { rows }.frame(height: 265) } else { rows }
+                if model.saved.count > 4 { ScrollView { rows }.frame(height: 265) } else { rows }
             }
-            heading(model.devices.isEmpty ? "Add one" : "Add another")
+            heading(model.saved.isEmpty ? "Add one" : "Add another")
             #if os(macOS)
             HStack(spacing: 8) {
                 Button { model.turnTo(.scan) } label: { Text("Pair an iPhone").frame(maxWidth: .infinity) }.buttonStyle(Glass(main: true))
                 Button { model.turnTo(.codes) } label: { Text("Mac, Linux or Android").frame(maxWidth: .infinity) }.buttonStyle(Glass())
             }
+            Button { model.turnTo(.party) } label: { Text(model.party ? "Show the party" : "Start a party").frame(maxWidth: .infinity) }.buttonStyle(Glass())
+            if !model.party { quiet("For friends who are only here today. They join with their camera and are forgotten when it ends.") }
             #else
             Button { model.turnTo(.codes) } label: { Text("Pair a device").frame(maxWidth: .infinity) }.buttonStyle(Glass(main: true))
             #endif
@@ -105,6 +108,56 @@ struct Pairing: View {
             wrong
             back
         }
+    }
+
+    // MARK: a party
+
+    /// The code to join on the left, and who is here on the right.
+    private var party: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            top("Party")
+            HStack(alignment: .top, spacing: 24) {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !model.partyCode.isEmpty { ScanCode(rows: model.partyCode).frame(width: 290, height: 290) }
+                    if model.problem.isEmpty { quiet("Friends on this Wi-Fi point their phone's camera at this. They need iOS 26.4 or newer, or Chrome on Android.") }
+                    wrong
+                }
+                .frame(width: 290)
+                VStack(alignment: .leading, spacing: 12) {
+                    let here = model.guests
+                    heading(here.count == 1 ? "1 friend is here" : here.isEmpty ? "Nobody is here yet" : "\(here.count) friends are here")
+                    ScrollView { VStack(spacing: 0) { ForEach(here) { guest($0) } } }.frame(height: 212)
+                    line
+                    Toggle("Friends can invite others", isOn: Binding { model.invites } set: { model.letGuestsInvite($0) })
+                        .toggleStyle(PurpleSwitch()).font(.system(size: 15))
+                }
+            }
+            HStack {
+                Button("End the party") { model.endParty() }.buttonStyle(Glass())
+                Spacer()
+                Button("Done") { model.pairing = false }.buttonStyle(Glass(main: true))
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                if !Task.isCancelled { model.freshPartyCode() }
+            }
+        }
+    }
+
+    private func guest(_ guest: Device) -> some View {
+        let about = [guest.by.map { "Invited by \($0)" }, guest.near ? nil : "not open right now"].compactMap { $0 }.joined(separator: ", ")
+        return HStack(spacing: 12) {
+            Circle().fill(Color(hex: guest.near ? 0xa98be8 : 0x4c4658)).frame(width: 9, height: 9)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: guest.name).font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                if !about.isEmpty { Text(verbatim: about).font(.system(size: 12)).foregroundStyle(Color(hex: 0xb7b0c6)).lineLimit(1).truncationMode(.middle) }
+            }
+            Spacer(minLength: 4)
+            Button("Remove") { model.forget(guest) }.buttonStyle(Glass()).fixedSize().accessibilityLabel("Remove \(guest.name)")
+        }
+        .frame(height: 50)
     }
 
     // MARK: everything else
@@ -182,7 +235,25 @@ struct Pairing: View {
     }
 }
 
-/// The code an iPhone scans, drawn as stars around a black hole. It stays dark on light, keeps its
+/// A switch in the app's own purple, the same on every system.
+private struct PurpleSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack {
+                configuration.label.foregroundStyle(Color(hex: 0xf4f1fa))
+                Spacer()
+                Capsule().fill(Color(hex: configuration.isOn ? 0x8a5ce6 : 0x3a3446)).frame(width: 46, height: 26)
+                    .overlay(alignment: configuration.isOn ? .trailing : .leading) { Circle().fill(.white).padding(3) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).animation(.easeOut(duration: 0.14), value: configuration.isOn)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
+    }
+}
+
+/// The code an iPhone scans, drawn around a black hole. Its squares touch, because
+/// cameras read those more reliably than round dots. It stays dark on light, keeps its
 /// three corner marks, and has enough spare squares to lose the ones under the globe.
 struct ScanCode: View {
     let rows: [String]
@@ -198,7 +269,7 @@ struct ScanCode: View {
                     if (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7) { continue }
                     let p = CGPoint(x: edge + (CGFloat(x) + 0.5) * d, y: edge + (CGFloat(y) + 0.5) * d)
                     if hypot(p.x - mid.x, p.y - mid.y) < hole { continue }
-                    dots.addEllipse(in: CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d))
+                    dots.addRoundedRect(in: CGRect(x: p.x - d * 0.51, y: p.y - d * 0.51, width: d * 1.02, height: d * 1.02), cornerSize: CGSize(width: d * 0.2, height: d * 0.2))
                 }
             }
             let ink = Gradient(stops: [.init(color: Color(hex: 0x6a35cf), location: 0), .init(color: Color(hex: 0x43208c), location: 0.45), .init(color: Color(hex: 0x1d0d45), location: 1)])

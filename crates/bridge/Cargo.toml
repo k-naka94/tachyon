@@ -15,7 +15,6 @@ name = "tachyon_bridge"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-qrcode = { version = "0.14", default-features = false }
 anyhow = "1"
 tachyon-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }

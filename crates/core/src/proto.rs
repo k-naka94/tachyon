@@ -33,6 +33,10 @@ pub enum Hello {
     Offer { attempt: [u8; 16], entries: u32 },
     /// Carries extra data for a transfer that was already accepted.
     Extra { transfer: TransferId },
+    /// A phone asks for a code to show to a friend, while there is a party.
+    Code,
+    /// Tells a phone whether there is a party, and whether it may show a code.
+    Party { on: bool, codes: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

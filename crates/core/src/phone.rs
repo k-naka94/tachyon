@@ -5,6 +5,10 @@
 //! * The phone proves who it is by signing a fresh challenge with a key that never leaves it.
 //! * Until it has, it can't do anything else. After that, the same rules and the same code
 //!   apply as for every other device.
+//!
+//! A party lets in guests for one evening. They are never written to disk, so closing the app or
+//! ending the party forgets them. A guest may show a code to a friend, but the friend connects
+//! straight to this computer: a guest only passes on an invitation, never anyone's files.
 
 use std::{
     collections::HashMap,
@@ -52,6 +56,13 @@ const PER_CODE: u32 = 12;
 const MAX_CODES: usize = 4;
 /// Someone may still be adding the app to their phone when the code leaves the screen.
 const AFTER: Duration = Duration::from_secs(300);
+const MAX_GUESTS: usize = 50;
+/// A party's codes are swapped for new ones this often, so a picture of one is soon worth nothing.
+const PARTY_CODE: Duration = Duration::from_secs(600);
+/// A party nobody ended.
+const PARTY_ENDS: Duration = Duration::from_secs(12 * 3600);
+/// How long guests whose phones were asleep can still hear that it is over.
+const GOODBYE: Duration = Duration::from_secs(900);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Phone {
@@ -75,6 +86,10 @@ pub trait PhoneEvents: Send + Sync + 'static {
     /// A phone opened or closed the app, was paired or was forgotten.
     fn changed(&self);
     fn paired(&self, phone: &Phone);
+    /// A guest came to the party, let in by this computer or by someone who is there.
+    fn joined(&self, _guest: &Phone, _by: Option<&str>) {}
+    /// A party began or ended, or who may invite changed.
+    fn party(&self) {}
     fn trouble(&self, text: String);
 }
 
@@ -86,10 +101,36 @@ struct Cert {
     key: String,
 }
 
+#[derive(Clone)]
 struct Ticket {
     token: [u8; 16],
     until: Instant,
     left: u32,
+    kind: Kind,
+}
+
+/// What a code is for.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// Pairs for good.
+    Pair,
+    /// Lets guests in to the party. Holds the phone that shows it, or nothing if it's this computer.
+    Party(Option<DeviceId>),
+}
+
+/// Lives only in memory.
+struct Party {
+    since: Instant,
+    /// Whether those who are there may let in others.
+    open: bool,
+    guests: Vec<Guest>,
+    /// Who was sent away. They can't come back to this one.
+    out: Vec<DeviceId>,
+}
+
+struct Guest {
+    phone: Phone,
+    by: Option<String>,
 }
 
 /// The codes that can still be used.
@@ -97,19 +138,47 @@ struct Ticket {
 struct Tickets(Vec<Ticket>);
 
 impl Tickets {
-    fn add(&mut self, token: [u8; 16], until: Instant) {
+    fn add(&mut self, token: [u8; 16], until: Instant, kind: Kind) {
         self.tidy();
-        if self.0.len() >= MAX_CODES {
-            self.0.remove(0);
+        let same = |t: &Ticket| matches!(t.kind, Kind::Pair) == (kind == Kind::Pair);
+        let most = if kind == Kind::Pair {
+            MAX_CODES
+        } else {
+            2 * MAX_GUESTS
+        };
+        if self.0.iter().filter(|t| same(t)).count() >= most {
+            let oldest = self.0.iter().position(same);
+            oldest.map(|n| self.0.remove(n));
         }
-        let left = PER_CODE;
-        self.0.push(Ticket { token, until, left });
+        let left = if kind == Kind::Pair {
+            PER_CODE
+        } else {
+            MAX_GUESTS as u32
+        };
+        self.0.push(Ticket {
+            token,
+            until,
+            left,
+            kind,
+        });
     }
 
     fn end_by(&mut self, last: Instant) {
-        for ticket in &mut self.0 {
+        for ticket in self.0.iter_mut().filter(|t| t.kind == Kind::Pair) {
             ticket.until = ticket.until.min(last);
         }
+    }
+
+    /// The party code this one is showing, if it still has a while to go.
+    fn party(&mut self, by: Option<DeviceId>) -> Option<[u8; 16]> {
+        let soon = Instant::now() + PARTY_CODE / 2;
+        let mine = |t: &&Ticket| t.kind == Kind::Party(by) && t.until > soon && t.left > 0;
+        self.0.iter().find(mine).map(|t| t.token)
+    }
+
+    fn end_party(&mut self, whose: impl Fn(Option<DeviceId>) -> bool) {
+        self.0
+            .retain(|t| !matches!(t.kind, Kind::Party(by) if whose(by)));
     }
 
     fn tidy(&mut self) {
@@ -122,15 +191,17 @@ impl Tickets {
         !self.0.is_empty()
     }
 
-    /// Each code pairs a limited number of phones.
-    fn take(&mut self, token: &str) -> bool {
+    /// Each code lets in a limited number of phones.
+    fn take(&mut self, token: &str) -> Option<Kind> {
         self.tidy();
-        let Ok(given) = unhex(token).map(|t| blake3::hash(&t)) else {
-            return false;
-        };
+        let given = blake3::hash(&unhex(token).ok()?);
         // Compares hashes, so the time this takes says nothing about the token.
-        let right = self.0.iter_mut().find(|t| given == blake3::hash(&t.token));
-        right.map(|t| t.left -= 1).is_some()
+        let right = self
+            .0
+            .iter_mut()
+            .find(|t| given == blake3::hash(&t.token))?;
+        right.left -= 1;
+        Some(right.kind)
     }
 }
 
@@ -143,6 +214,9 @@ pub struct Phones {
     site: String,
     port: u16,
     tickets: Mutex<Tickets>,
+    party: Mutex<Option<Party>>,
+    goodbye: Mutex<Option<Instant>>,
+    making: Mutex<()>,
     /// Held while the saved list changes, because several phones can pair at the same moment.
     list: Mutex<()>,
     here: Mutex<HashMap<DeviceId, Connection>>,
@@ -150,6 +224,7 @@ pub struct Phones {
     change: watch::Sender<u64>,
     strangers: Arc<Semaphore>,
     door: Mutex<Option<AbortHandle>>,
+    tasks: tokio::runtime::Handle,
 }
 
 #[derive(Deserialize)]
@@ -178,6 +253,8 @@ struct Welcome<'a> {
     certs: Vec<String>,
     /// A name to find this computer by if its address changes.
     host: Option<&'a str>,
+    /// Only here for the party.
+    guest: bool,
 }
 
 impl Phones {
@@ -198,11 +275,15 @@ impl Phones {
             site,
             port,
             tickets: Mutex::default(),
+            party: Mutex::default(),
+            goodbye: Mutex::default(),
+            making: Mutex::default(),
             list: Mutex::default(),
             here: Mutex::default(),
             change: watch::channel(0).0,
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
             door: Mutex::default(),
+            tasks: tokio::runtime::Handle::current(),
         });
         let task = tokio::spawn(me.clone().keep_door());
         *me.door.lock().unwrap() = Some(task.abort_handle());
@@ -218,8 +299,24 @@ impl Phones {
         }
     }
 
+    /// Everyone who may connect: the paired phones, then the guests.
     pub fn all(&self) -> Vec<Phone> {
+        let mut all = self.saved();
+        let party = self.party.lock().unwrap();
+        let guests = party.iter().flat_map(|p| &p.guests);
+        all.extend(guests.map(|g| g.phone.clone()));
+        all
+    }
+
+    fn saved(&self) -> Vec<Phone> {
         self.store.keep(PHONES).unwrap_or_default()
+    }
+
+    /// For a guest, who let them in, if it was someone else.
+    pub fn guest(&self, id: &DeviceId) -> Option<Option<String>> {
+        let party = self.party.lock().unwrap();
+        let guest = party.as_ref()?.guests.iter().find(|g| g.phone.id == *id);
+        guest.map(|g| g.by.clone())
     }
 
     pub fn get(&self, id: &DeviceId) -> Option<Phone> {
@@ -231,15 +328,23 @@ impl Phones {
         self.here.lock().unwrap().contains_key(id)
     }
 
+    /// Forgets a phone, or sends a guest away.
     pub fn forget(&self, id: &DeviceId) -> Result<()> {
-        {
-            let _list = self.list.lock().unwrap();
-            let mut all = self.all();
-            all.retain(|p| p.id != *id);
-            self.store.set_keep(PHONES, &all)?;
+        let guest = self.guest(id).is_some();
+        if let (true, Some(party)) = (guest, self.party.lock().unwrap().as_mut()) {
+            party.guests.retain(|g| g.phone.id != *id);
+            party.out.push(*id);
         }
         // Otherwise a code it still knows would let it straight back in.
-        *self.tickets.lock().unwrap() = Tickets::default();
+        if guest {
+            self.tickets.lock().unwrap().end_party(|_| true);
+        } else {
+            let _list = self.list.lock().unwrap();
+            let mut all = self.saved();
+            all.retain(|p| p.id != *id);
+            self.store.set_keep(PHONES, &all)?;
+            *self.tickets.lock().unwrap() = Tickets::default();
+        }
         if let Some(phone) = self.here.lock().unwrap().remove(id) {
             phone.close(VarInt::from_u32(1), b"forgotten");
         }
@@ -247,23 +352,116 @@ impl Phones {
         Ok(())
     }
 
+    /// Whether there is a party, and whether those who are there may let in others.
+    pub fn party(&self) -> Option<bool> {
+        self.party.lock().unwrap().as_ref().map(|p| p.open)
+    }
+
+    pub fn start_party(&self) {
+        let party = || Party {
+            since: Instant::now(),
+            open: true,
+            guests: Vec::new(),
+            out: Vec::new(),
+        };
+        {
+            let mut now = self.party.lock().unwrap();
+            if now.is_none() {
+                self.tickets.lock().unwrap().end_party(|_| true);
+                *now = Some(party());
+            }
+        }
+        self.party_changed();
+    }
+
+    pub fn let_guests_invite(&self, open: bool) {
+        if let Some(party) = self.party.lock().unwrap().as_mut() {
+            party.open = open;
+        }
+        if !open {
+            self.tickets.lock().unwrap().end_party(|by| by.is_some());
+        }
+        self.party_changed();
+    }
+
+    /// Forgets every guest.
+    pub fn end_party(&self) {
+        let Some(party) = self.party.lock().unwrap().take() else {
+            return;
+        };
+        self.tickets.lock().unwrap().end_party(|_| true);
+        *self.goodbye.lock().unwrap() = Some(Instant::now() + GOODBYE);
+        // They hear it is over, and then the connection ends whether they listened or not.
+        let mut here = self.here.lock().unwrap();
+        for guest in party.guests {
+            if let Some(phone) = here.remove(&guest.phone.id) {
+                self.tasks.spawn(async move {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), tell_party(&phone, None))
+                        .await;
+                    phone.close(VarInt::from_u32(2), b"over");
+                });
+            }
+        }
+        drop(here);
+        self.party_changed();
+    }
+
+    /// Tells the window and everyone who is connected.
+    fn party_changed(&self) {
+        let party = self.party();
+        let here: Vec<_> = self.here.lock().unwrap().values().cloned().collect();
+        for phone in here {
+            self.tasks.spawn(async move {
+                let _ = tokio::time::timeout(PROVE, tell_party(&phone, party)).await;
+            });
+        }
+        self.nudge();
+        self.events.party();
+    }
+
+    /// An address for a guest's camera. It stays the same for a while, then a new one takes
+    /// over, and the one before still works for those who just scanned it.
+    pub fn party_code(&self, at: IpAddr) -> Result<String> {
+        self.code_from(None, at)
+    }
+
+    fn code_from(&self, by: Option<DeviceId>, at: IpAddr) -> Result<String> {
+        let open = self.party().context("the party is over")?;
+        ensure!(open || by.is_none(), "only the host can invite right now");
+        let old = self.tickets.lock().unwrap().party(by);
+        let token = match old {
+            Some(token) => token,
+            None => {
+                let (token, until) = (random::<16>()?, Instant::now() + PARTY_CODE);
+                self.tickets
+                    .lock()
+                    .unwrap()
+                    .add(token, until, Kind::Party(by));
+                token
+            }
+        };
+        self.nudge();
+        Ok(self.link(at, &token)? + "/party")
+    }
+
     /// Lets phones pair for a while, and returns the address for them to scan. Codes shown
     /// before keep working. What matters in it comes after the #, which browsers never send to
     /// the website.
     pub fn invite(&self, at: IpAddr, time: Duration) -> Result<String> {
         let token = random::<16>()?;
+        let until = Instant::now() + time;
+        self.tickets.lock().unwrap().add(token, until, Kind::Pair);
+        self.nudge();
+        self.link(at, &token)
+    }
+
+    fn link(&self, at: IpAddr, token: &[u8]) -> Result<String> {
         let certs = self.certs()?;
         // Written shorter than hex, which makes the code easier to scan.
         let print = SHORT.encode(unhex(&fingerprint(current(&certs)?)?)?);
-        let until = Instant::now() + time;
-        self.tickets.lock().unwrap().add(token, until);
-        self.nudge();
-        Ok(format!(
-            "{}{PAGE}#{at}/{}/{}/{print}",
-            self.site,
-            self.port,
-            SHORT.encode(token)
-        ))
+        let token = SHORT.encode(token);
+        let (site, port) = (&self.site, self.port);
+        Ok(format!("{site}{PAGE}#{at}/{port}/{token}/{print}"))
     }
 
     /// The code is no longer on screen. Phones that scanned it get a little longer.
@@ -281,8 +479,20 @@ impl Phones {
         self.tickets.lock().unwrap().any()
     }
 
+    /// Whether the door should be open.
+    fn wanted(&self) -> bool {
+        let goodbye = self
+            .goodbye
+            .lock()
+            .unwrap()
+            .is_some_and(|t| t > Instant::now());
+        goodbye || self.inviting() || !self.all().is_empty()
+    }
+
     /// This computer's certificates, topped up if time has used some.
     fn certs(&self) -> Result<Vec<Cert>> {
+        // The door and a code can ask at the same moment, and both must get the same ones.
+        let _one = self.making.lock().unwrap();
         let old: Vec<Cert> = self.store.keep(CERTS).unwrap_or_default();
         let now = now();
         let mut certs = old.clone();
@@ -307,7 +517,7 @@ impl Phones {
         let mut told = false;
         loop {
             change.borrow_and_update();
-            if !self.inviting() && self.all().is_empty() {
+            if !self.wanted() {
                 let _ = change.changed().await;
                 continue;
             }
@@ -381,10 +591,13 @@ impl Phones {
                 _ = change.changed() => {}
                 _ = tokio::time::sleep(Duration::from_secs(30)) => {}
             }
-            let wanted = self.inviting() || !self.all().is_empty();
+            let since = self.party.lock().unwrap().as_ref().map(|p| p.since);
+            if since.is_some_and(|t| t.elapsed() > PARTY_ENDS) {
+                self.end_party();
+            }
             // Waits for a quiet moment to change the certificate.
             let due = now() > until && self.here.lock().unwrap().is_empty();
-            if !wanted || due {
+            if !self.wanted() || due {
                 return;
             }
         }
@@ -416,24 +629,14 @@ impl Phones {
             .map_err(|_| anyhow::anyhow!("the phone could not show who it is"))?;
 
         let id = DeviceId(blake3::derive_key("tachyon phone", &key));
-        let known = self.get(&id);
-        let phone = match (known, knock.token) {
-            // Someone may have given their phone a better name since.
-            (Some(_), _) if !knock.name.trim().is_empty() => Some(self.rename(&id, &knock.name)?),
-            (Some(phone), _) => Some(phone),
-            (None, Some(token)) if self.tickets.lock().unwrap().take(&token) => {
-                let phone = self.add(id, &knock.name, &knock.key)?;
-                self.events.paired(&phone);
-                Some(phone)
-            }
-            _ => None,
-        };
+        let phone = self.let_in(id, &knock)?;
         let Some(phone) = phone else {
             let no = Welcome {
                 ok: false,
                 name: "",
                 certs: Vec::new(),
                 host: None,
+                guest: false,
             };
             write_json(&mut stream, &no).await?;
             // Long enough for the answer to arrive before the connection goes.
@@ -446,33 +649,96 @@ impl Phones {
             name: &self.name,
             certs: certs.iter().map(fingerprint).collect::<Result<_>>()?,
             host: self.host.as_deref(),
+            guest: self.guest(&id).is_some(),
         };
         write_json(&mut stream, &welcome).await?;
         Ok((connection, phone))
     }
 
+    /// Decides about a phone that has shown who it is.
+    fn let_in(&self, id: DeviceId, knock: &Knock) -> Result<Option<Phone>> {
+        let known = self.get(&id);
+        let guest = self.guest(&id).is_some();
+        let token = knock.token.as_ref().filter(|_| known.is_none() || guest);
+        let ticket = token.and_then(|t| self.tickets.lock().unwrap().take(t));
+        match (ticket, known) {
+            // A guest who scans the code for pairing stays for good.
+            (Some(Kind::Pair), _) => {
+                if let Some(party) = self.party.lock().unwrap().as_mut() {
+                    party.guests.retain(|g| g.phone.id != id);
+                }
+                let phone = self.add(id, &knock.name, &knock.key)?;
+                self.events.paired(&phone);
+                Ok(Some(phone))
+            }
+            // Someone may have given their phone a better name since.
+            (_, Some(_)) if !knock.name.trim().is_empty() => {
+                self.rename(&id, &knock.name).map(Some)
+            }
+            (_, Some(phone)) => Ok(Some(phone)),
+            (Some(Kind::Party(by)), None) => self.welcome_guest(id, knock, by),
+            (None, None) => Ok(None),
+        }
+    }
+
+    fn welcome_guest(
+        &self,
+        id: DeviceId,
+        knock: &Knock,
+        by: Option<DeviceId>,
+    ) -> Result<Option<Phone>> {
+        let _list = self.list.lock().unwrap();
+        let by = by.and_then(|by| self.get(&by)).map(|p| p.name);
+        let name = self.free_name(&self.all(), &knock.name);
+        let key = knock.key.clone();
+        let phone = Phone { id, name, key };
+        {
+            let mut party = self.party.lock().unwrap();
+            let Some(party) = party.as_mut() else {
+                return Ok(None);
+            };
+            if party.out.contains(&id) || party.guests.len() >= MAX_GUESTS {
+                return Ok(None);
+            }
+            party.guests.push(Guest {
+                phone: phone.clone(),
+                by: by.clone(),
+            });
+        }
+        self.events.joined(&phone, by.as_deref());
+        Ok(Some(phone))
+    }
+
     fn add(&self, id: DeviceId, name: &str, key: &str) -> Result<Phone> {
         let _list = self.list.lock().unwrap();
-        let mut all = self.all();
-        let name = self.free_name(&all, name);
+        let name = self.free_name(&self.all(), name);
         let key = key.to_owned();
         let phone = Phone { id, name, key };
-        all.push(phone.clone());
-        self.store.set_keep(PHONES, &all)?;
+        let mut saved = self.saved();
+        saved.push(phone.clone());
+        self.store.set_keep(PHONES, &saved)?;
         Ok(phone)
     }
 
     fn rename(&self, id: &DeviceId, name: &str) -> Result<Phone> {
         let _list = self.list.lock().unwrap();
-        let mut all = self.all();
-        let at = all.iter().position(|p| p.id == *id);
-        let mut phone = all.remove(at.context("no longer paired")?);
-        let name = self.free_name(&all, name);
+        let mut others = self.all();
+        others.retain(|p| p.id != *id);
+        let name = self.free_name(&others, name);
+        if let Some(party) = self.party.lock().unwrap().as_mut() {
+            if let Some(guest) = party.guests.iter_mut().find(|g| g.phone.id == *id) {
+                guest.phone.name = name;
+                return Ok(guest.phone.clone());
+            }
+        }
+        let mut saved = self.saved();
+        let phone = saved.iter_mut().find(|p| p.id == *id);
+        let phone = phone.context("no longer paired")?;
         let same = phone.name == name;
         phone.name = name;
-        all.insert(at.unwrap_or_default(), phone.clone());
+        let phone = phone.clone();
         if !same {
-            self.store.set_keep(PHONES, &all)?;
+            self.store.set_keep(PHONES, &saved)?;
         }
         Ok(phone)
     }
@@ -513,6 +779,12 @@ impl Phones {
         }
         self.nudge();
         self.events.changed();
+        if let Some(open) = self.party() {
+            let phone = connection.clone();
+            self.tasks.spawn(async move {
+                let _ = tokio::time::timeout(PROVE, tell_party(&phone, Some(open))).await;
+            });
+        }
         let streams = Arc::new(Semaphore::new(MAX_STREAMS));
         while let Ok(stream) = connection.accept_bi().await {
             let Ok(permit) = streams.clone().try_acquire_owned() else {
@@ -522,9 +794,13 @@ impl Phones {
             tokio::spawn(async move {
                 let _permit = permit;
                 let mut stream = BiStream::join(stream);
-                let Ok(Hello::Offer { attempt, entries }) = read_frame(&mut stream, IDLE).await
-                else {
-                    return;
+                let (attempt, entries) = match read_frame(&mut stream, IDLE).await {
+                    Ok(Hello::Offer { attempt, entries }) => (attempt, entries),
+                    Ok(Hello::Code) => {
+                        let _ = tokio::time::timeout(PROVE, me.show_code(&mut stream, id)).await;
+                        return;
+                    }
+                    _ => return,
                 };
                 let receiver = &me.receiver;
                 let result = receiver
@@ -548,6 +824,24 @@ impl Phones {
         self.events.changed();
     }
 
+    /// Gives a phone a code to show. Who scans it connects to this computer, not to that phone.
+    async fn show_code(&self, stream: &mut BiStream, by: DeviceId) -> Result<()> {
+        let code = my_address().context("this device isn't on a network");
+        let code = code.and_then(|at| self.code_from(Some(by), at));
+        let answer = match code.and_then(|link| Ok((picture(&link)?, link))) {
+            Ok((rows, link)) => CodeToShow {
+                ok: true,
+                rows,
+                link,
+            },
+            Err(_) => CodeToShow::default(),
+        };
+        write_json(stream, &answer).await?;
+        // Closing the stream early would cut the answer off.
+        let _ = tokio::io::AsyncReadExt::read_u8(stream).await;
+        Ok(())
+    }
+
     /// Opens a stream to a phone, waiting for it if it isn't there yet.
     pub(crate) async fn open(&self, id: &DeviceId) -> Result<BiStream> {
         let mut change = self.change.subscribe();
@@ -562,6 +856,39 @@ impl Phones {
             change.changed().await?;
         }
     }
+}
+
+#[derive(Default, Serialize)]
+struct CodeToShow {
+    ok: bool,
+    rows: Vec<String>,
+    link: String,
+}
+
+async fn tell_party(phone: &Connection, open: Option<bool>) -> Result<()> {
+    let mut stream = BiStream::join(phone.open_bi().await?.await?);
+    let (on, codes) = (open.is_some(), open.unwrap_or(false));
+    write_frame(&mut stream, &Hello::Party { on, codes }).await?;
+    // The phone ends the stream when it has read this.
+    let _ = tokio::io::AsyncReadExt::read_u8(&mut stream).await;
+    Ok(())
+}
+
+/// The code for a camera to read: rows of 0 and 1, where 1 is dark.
+pub fn picture(link: &str) -> Result<Vec<String>> {
+    let code = qrcode::QrCode::with_error_correction_level(link, qrcode::EcLevel::Q)?;
+    let dot = |c: &qrcode::Color| c.select('1', '0');
+    let colors = code.to_colors();
+    let rows = colors.chunks(code.width());
+    Ok(rows.map(|row| row.iter().map(dot).collect()).collect())
+}
+
+/// This device's address on the local network. Choosing a route sends nothing.
+pub fn my_address() -> Option<IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_unspecified()).then_some(ip)
 }
 
 impl Cert {
@@ -666,27 +993,55 @@ mod tests {
     fn a_code_pairs_several_phones_but_not_forever() {
         let soon = || Instant::now() + Duration::from_secs(60);
         let mut codes = Tickets::default();
-        assert!(!codes.any() && !codes.take(&hex(&[0; 16])));
-        codes.add([1; 16], soon());
-        codes.add([2; 16], soon());
+        assert!(!codes.any() && codes.take(&hex(&[0; 16])).is_none());
+        codes.add([1; 16], soon(), Kind::Pair);
+        codes.add([2; 16], soon(), Kind::Pair);
         for n in 0..PER_CODE {
-            assert!(codes.take(&hex(&[1; 16])), "phone {n}");
+            assert!(codes.take(&hex(&[1; 16])).is_some(), "phone {n}");
         }
-        assert!(!codes.take(&hex(&[1; 16])), "a code has a limit");
-        assert!(codes.take(&hex(&[2; 16])), "others still work");
+        assert!(codes.take(&hex(&[1; 16])).is_none(), "a code has a limit");
+        assert!(codes.take(&hex(&[2; 16])).is_some(), "others still work");
         for bad in ["", "zz", "02", &hex(&[3; 16])] {
-            assert!(!codes.take(bad));
+            assert!(codes.take(bad).is_none());
         }
         codes.end_by(Instant::now());
         assert!(
-            !codes.any() && !codes.take(&hex(&[2; 16])),
+            !codes.any() && codes.take(&hex(&[2; 16])).is_none(),
             "its time is up"
         );
         for n in 0..=MAX_CODES as u8 {
-            codes.add([n; 16], soon());
+            codes.add([n; 16], soon(), Kind::Pair);
         }
-        assert!(!codes.take(&hex(&[0; 16])), "only the newest few count");
-        assert!(codes.take(&hex(&[1; 16])));
+        assert!(
+            codes.take(&hex(&[0; 16])).is_none(),
+            "only the newest few count"
+        );
+        assert!(codes.take(&hex(&[1; 16])).is_some());
+    }
+
+    #[test]
+    fn party_codes_belong_to_whoever_shows_them() {
+        let soon = Instant::now() + PARTY_CODE;
+        let (ann, ben) = (Some(DeviceId([1; 32])), Some(DeviceId([2; 32])));
+        let mut codes = Tickets::default();
+        codes.add([1; 16], soon, Kind::Pair);
+        codes.add([2; 16], soon, Kind::Party(None));
+        codes.add([3; 16], soon, Kind::Party(ann));
+        codes.add([4; 16], soon, Kind::Party(ben));
+        assert!(codes.party(None) == Some([2; 16]) && codes.party(ann) == Some([3; 16]));
+        assert!(codes.take(&hex(&[3; 16])) == Some(Kind::Party(ann)));
+        assert!(codes.take(&hex(&[1; 16])) == Some(Kind::Pair));
+        codes.end_party(|by| by.is_some());
+        assert!(codes.party(ann).is_none() && codes.take(&hex(&[4; 16])).is_none());
+        assert!(codes.party(None).is_some());
+        // Closing the window for pairing has nothing to do with the party.
+        codes.end_by(Instant::now());
+        assert!(codes.take(&hex(&[1; 16])).is_none() && codes.party(None).is_some());
+        codes.end_party(|_| true);
+        assert!(!codes.any());
+        // A code that is about to run out isn't shown any more, though it still works.
+        codes.add([5; 16], Instant::now() + PARTY_CODE / 3, Kind::Party(None));
+        assert!(codes.party(None).is_none() && codes.take(&hex(&[5; 16])).is_some());
     }
 
     #[test]
