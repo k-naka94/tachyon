@@ -84,6 +84,11 @@ final class Model {
     var target: Device? { targets.first }
     var who: String { toParty && targets.count != 1 ? "the party" : targets.count > 1 ? "\(targets.count) devices" : target?.name ?? "the other device" }
     var offer: Event? { offers.first }
+    /// The color of the phone with this name, when there is only one.
+    func tint(of name: String) -> String? {
+        let same = devices.filter { $0.name == name }
+        return same.count == 1 ? same[0].tint : nil
+    }
     /// True while bytes may be moving, or someone is deciding.
     var busy: Bool { stage.phase == .flight || receiving || offer != nil }
     var canSend: Bool { target != nil && stage.count > 0 && !receiving && stage.phase == .hold }

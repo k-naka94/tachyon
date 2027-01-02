@@ -26,7 +26,7 @@ target_compile_options(tachyon-app PRIVATE -Wall -Wextra -fstack-protector-stron
 target_link_options(tachyon-app PRIVATE -Wl,-z,relro,-z,now)
 target_link_libraries(tachyon-app PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::Widgets "${BRIDGE}" dl m pthread)
 qt_add_resources(tachyon-app "qml" PREFIX "/" FILES
-  qml/Main.qml qml/Stage.qml qml/Tile.qml qml/Chip.qml qml/PushButton.qml qml/Card.qml qml/Devices.qml qml/ScanCode.qml qml/Field.qml qml/Preview.qml qml/SoundButton.qml icon.png)
+  qml/Main.qml qml/Stage.qml qml/Tile.qml qml/Chip.qml qml/Dot.qml qml/PushButton.qml qml/Card.qml qml/Devices.qml qml/ScanCode.qml qml/Field.qml qml/Preview.qml qml/SoundButton.qml icon.png)
 qt_add_resources(tachyon-app "sounds" PREFIX "/sounds" BASE ../sounds FILES
   ../sounds/orbit-light.wav ../sounds/orbit-heavy.wav ../sounds/send.wav ../sounds/done.wav ../sounds/back.wav ../sounds/offer.wav ../sounds/pull.wav)
 qt_add_shaders(tachyon-app "shaders" PREFIX "/" GLSL "100 es,120,150" FILES globe.frag)

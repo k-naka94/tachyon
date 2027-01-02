@@ -64,15 +64,43 @@ const PARTY_ENDS: Duration = Duration::from_secs(12 * 3600);
 /// How long guests whose phones were asleep can still hear that it is over.
 const GOODBYE: Duration = Duration::from_secs(900);
 
+/// Every phone gets one of these, so people can tell at a glance who is who. Purple is missing,
+/// because it stands for the computer. The ones that are easiest to tell apart come first.
+pub const COLORS: [(&str, &str); 12] = [
+    ("Blue", "#4f86ff"),
+    ("Pink", "#ff6fb5"),
+    ("Green", "#3ecf6e"),
+    ("Orange", "#ff8a3c"),
+    ("Yellow", "#ffd23f"),
+    ("Red", "#ff4d55"),
+    ("Sky", "#58cdf5"),
+    ("Silver", "#c9d0da"),
+    ("Lime", "#b4e33d"),
+    ("Teal", "#1fc7b0"),
+    ("Peach", "#ffb797"),
+    ("Bronze", "#c08a4c"),
+];
+/// What a phone is called when nobody gave it a name.
+const KINDS: [&str; 5] = ["iPhone", "iPad", "Android phone", "Browser", "Web browser"];
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Phone {
     pub id: DeviceId,
     pub name: String,
+    /// One of `COLORS`. Empty in lists kept by versions before there were colors.
+    #[serde(default)]
+    pub color: String,
     /// Its public key, a point on the P-256 curve, as hex.
     key: String,
 }
 
 impl Phone {
+    /// Its color, as written in CSS.
+    pub fn tint(&self) -> &'static str {
+        let known = COLORS.iter().find(|c| c.0 == self.color);
+        known.unwrap_or(&COLORS[0]).1
+    }
+
     fn peer(&self) -> Peer {
         Peer {
             id: self.id,
@@ -231,6 +259,10 @@ pub struct Phones {
 struct Knock {
     key: String,
     name: String,
+    /// "iPhone" or the like, for when it has no name.
+    kind: Option<String>,
+    /// The color it already has on another computer.
+    color: Option<String>,
     /// From the code on the screen, when pairing.
     token: Option<String>,
 }
@@ -255,6 +287,10 @@ struct Welcome<'a> {
     host: Option<&'a str>,
     /// Only here for the party.
     guest: bool,
+    /// What this computer calls the phone, and the color it has here.
+    you: &'a str,
+    color: &'a str,
+    tint: &'a str,
 }
 
 impl Phones {
@@ -285,6 +321,10 @@ impl Phones {
             door: Mutex::default(),
             tasks: tokio::runtime::Handle::current(),
         });
+        if let Err(e) = me.color_old_ones() {
+            me.events
+                .trouble(format!("Couldn't update the saved phones: {e:#}"));
+        }
         let task = tokio::spawn(me.clone().keep_door());
         *me.door.lock().unwrap() = Some(task.abort_handle());
         me
@@ -637,6 +677,9 @@ impl Phones {
                 certs: Vec::new(),
                 host: None,
                 guest: false,
+                you: "",
+                color: "",
+                tint: "",
             };
             write_json(&mut stream, &no).await?;
             // Long enough for the answer to arrive before the connection goes.
@@ -650,6 +693,9 @@ impl Phones {
             certs: certs.iter().map(fingerprint).collect::<Result<_>>()?,
             host: self.host.as_deref(),
             guest: self.guest(&id).is_some(),
+            you: &phone.name,
+            color: &phone.color,
+            tint: phone.tint(),
         };
         write_json(&mut stream, &welcome).await?;
         Ok((connection, phone))
@@ -663,17 +709,18 @@ impl Phones {
         let ticket = token.and_then(|t| self.tickets.lock().unwrap().take(t));
         match (ticket, known) {
             // A guest who scans the code for pairing stays for good.
-            (Some(Kind::Pair), _) => {
+            (Some(Kind::Pair), known) => {
                 if let Some(party) = self.party.lock().unwrap().as_mut() {
                     party.guests.retain(|g| g.phone.id != id);
                 }
-                let phone = self.add(id, &knock.name, &knock.key)?;
+                let color = known.map(|p| p.color);
+                let phone = self.add(id, knock, color)?;
                 self.events.paired(&phone);
                 Ok(Some(phone))
             }
-            // Someone may have given their phone a better name since.
-            (_, Some(_)) if !knock.name.trim().is_empty() => {
-                self.rename(&id, &knock.name).map(Some)
+            // Someone may have named their phone since, or taken the name away.
+            (_, Some(_)) if !knock.name.trim().is_empty() || knock.kind.is_some() => {
+                self.rename(&id, knock).map(Some)
             }
             (_, Some(phone)) => Ok(Some(phone)),
             (Some(Kind::Party(by)), None) => self.welcome_guest(id, knock, by),
@@ -689,9 +736,7 @@ impl Phones {
     ) -> Result<Option<Phone>> {
         let _list = self.list.lock().unwrap();
         let by = by.and_then(|by| self.get(&by)).map(|p| p.name);
-        let name = self.free_name(&self.all(), &knock.name);
-        let key = knock.key.clone();
-        let phone = Phone { id, name, key };
+        let phone = self.new_phone(id, knock, None);
         {
             let mut party = self.party.lock().unwrap();
             let Some(party) = party.as_mut() else {
@@ -709,22 +754,32 @@ impl Phones {
         Ok(Some(phone))
     }
 
-    fn add(&self, id: DeviceId, name: &str, key: &str) -> Result<Phone> {
+    fn new_phone(&self, id: DeviceId, knock: &Knock, color: Option<String>) -> Phone {
+        let others = self.all();
+        let color = color.unwrap_or_else(|| free_color(&others, knock.color.as_deref()).into());
+        Phone {
+            id,
+            name: self.free_name(&others, &called(knock, &color)),
+            color,
+            key: knock.key.clone(),
+        }
+    }
+
+    fn add(&self, id: DeviceId, knock: &Knock, color: Option<String>) -> Result<Phone> {
         let _list = self.list.lock().unwrap();
-        let name = self.free_name(&self.all(), name);
-        let key = key.to_owned();
-        let phone = Phone { id, name, key };
+        let phone = self.new_phone(id, knock, color);
         let mut saved = self.saved();
         saved.push(phone.clone());
         self.store.set_keep(PHONES, &saved)?;
         Ok(phone)
     }
 
-    fn rename(&self, id: &DeviceId, name: &str) -> Result<Phone> {
+    fn rename(&self, id: &DeviceId, knock: &Knock) -> Result<Phone> {
         let _list = self.list.lock().unwrap();
         let mut others = self.all();
-        others.retain(|p| p.id != *id);
-        let name = self.free_name(&others, name);
+        let me = others.iter().position(|p| p.id == *id);
+        let me = others.swap_remove(me.context("no longer paired")?);
+        let name = self.free_name(&others, &called(knock, &me.color));
         if let Some(party) = self.party.lock().unwrap().as_mut() {
             if let Some(guest) = party.guests.iter_mut().find(|g| g.phone.id == *id) {
                 guest.phone.name = name;
@@ -743,26 +798,43 @@ impl Phones {
         Ok(phone)
     }
 
+    /// Phones paired before there were colors get one, and "iPhone 2" becomes "Pink iPhone".
+    fn color_old_ones(&self) -> Result<()> {
+        let _list = self.list.lock().unwrap();
+        let mut saved = self.saved();
+        if saved.iter().all(|p| !p.color.is_empty()) {
+            return Ok(());
+        }
+        for n in 0..saved.len() {
+            if !saved[n].color.is_empty() {
+                continue;
+            }
+            let mut others = saved.clone();
+            let old = others.remove(n).name;
+            let color = free_color(&others, None);
+            let plain = old.trim_end_matches(|c: char| c.is_ascii_digit());
+            saved[n].color = color.into();
+            if let Some(kind) = kind(plain) {
+                saved[n].name = self.free_name(&others, &format!("{color} {kind}"));
+            }
+        }
+        self.store.set_keep(PHONES, &saved)
+    }
+
     /// A name no other device has, so nobody can pass for one that is already trusted.
     fn free_name(&self, others: &[Phone], name: &str) -> String {
-        let base: String = printable(name).trim().chars().take(40).collect();
-        let base = if base.is_empty() {
-            "iPhone".into()
-        } else {
-            base
-        };
         let devices = self.store.peers().unwrap_or_default();
         let taken = |name: &str| {
             let same = |other: &str| other.eq_ignore_ascii_case(name);
             others.iter().any(|p| same(&p.name)) || devices.iter().any(|p| same(&p.name))
         };
-        let mut name = base.clone();
+        let mut free = name.to_owned();
         let mut n = 2;
-        while taken(&name) {
-            name = format!("{base} {n}");
+        while taken(&free) {
+            free = format!("{name} {n}");
             n += 1;
         }
-        name
+        free
     }
 
     /// Looks after one phone until it leaves.
@@ -856,6 +928,33 @@ impl Phones {
             change.changed().await?;
         }
     }
+}
+
+/// The name a phone asks for, or its color and what it is.
+fn called(knock: &Knock, color: &str) -> String {
+    let name: String = printable(&knock.name).trim().chars().take(40).collect();
+    let name = name.trim();
+    if !name.is_empty() && kind(name).is_none() {
+        return name.into();
+    }
+    let given = knock.kind.as_deref().and_then(kind);
+    let kind = given.or(kind(name)).unwrap_or(KINDS[0]);
+    format!("{color} {kind}")
+}
+
+/// Whether this is what a phone without a name says it is.
+fn kind(name: &str) -> Option<&'static str> {
+    let same = |k: &&&str| k.eq_ignore_ascii_case(name.trim());
+    KINDS.iter().find(same).copied()
+}
+
+/// The color a phone asks for if nobody has it, and otherwise one that the fewest have.
+fn free_color(others: &[Phone], wish: Option<&str>) -> &'static str {
+    let used = |color: &str| others.iter().filter(|p| p.color == color).count();
+    let least = COLORS.iter().map(|c| used(c.0)).min().unwrap_or(0);
+    let mut free = COLORS.iter().map(|c| c.0).filter(|c| used(c) == least);
+    let first = free.clone().next().unwrap_or(COLORS[0].0);
+    free.find(|c| wish == Some(*c)).unwrap_or(first)
 }
 
 #[derive(Default, Serialize)]
@@ -976,6 +1075,46 @@ async fn write_json(stream: &mut BiStream, value: &impl Serialize) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_phone_gets_its_own_color_and_says_it_when_it_has_no_name() {
+        let knock = |name: &str, kind: Option<&str>| Knock {
+            key: String::new(),
+            name: name.into(),
+            kind: kind.map(Into::into),
+            color: None,
+            token: None,
+        };
+        let phone = |n: u8, color: &str| Phone {
+            id: DeviceId([n; 32]),
+            name: n.to_string(),
+            color: color.into(),
+            key: String::new(),
+        };
+        let mut all = Vec::new();
+        for n in 0..12 {
+            all.push(phone(n, free_color(&all, None)));
+        }
+        let mut colors: Vec<_> = all.iter().map(|p| p.color.clone()).collect();
+        colors.sort();
+        colors.dedup();
+        assert_eq!(colors.len(), 12, "twelve phones, twelve colors");
+        assert_eq!(free_color(&all, None), "Blue", "then they start again");
+        assert_eq!(free_color(&all, Some("Teal")), "Teal");
+        let gone = all.remove(3).color;
+        assert_eq!(
+            free_color(&all, Some("Blue")),
+            gone,
+            "a taken one is not given"
+        );
+        assert_eq!(free_color(&all[1..], Some("Blue")), "Blue", "a free one is");
+        assert_ne!(free_color(&all, Some("Purple")), "Purple");
+
+        assert_eq!(called(&knock("", Some("iPad")), "Blue"), "Blue iPad");
+        assert_eq!(called(&knock(" iphone ", None), "Red"), "Red iPhone");
+        assert_eq!(called(&knock("Ann", Some("iPhone")), "Red"), "Ann");
+        assert_eq!(called(&knock("", Some("Mom's Mac")), "Red"), "Red iPhone");
+    }
 
     #[test]
     fn certificates_cover_every_day_and_last_under_two_weeks() {

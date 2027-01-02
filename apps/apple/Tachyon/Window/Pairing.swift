@@ -75,10 +75,10 @@ struct Pairing: View {
         return VStack(spacing: 0) {
             line
             HStack(spacing: 12) {
-                Circle().fill(Color(hex: device.near ? 0xa98be8 : 0x4c4658)).frame(width: 9, height: 9)
+                Dot(tint: device.tint, near: device.near)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: device.name).font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                    Text(asking ? "Needs a new code to connect again." : device.near ? "Ready" : "Not open right now")
+                    Text(verbatim: asking ? "Needs a new code to connect again." : (device.tag.map { "\($0), " } ?? "") + (device.near ? "Ready" : "Not open right now"))
                         .font(.system(size: 12)).foregroundStyle(Color(hex: asking ? 0xffb4c0 : 0xb7b0c6)).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 Spacer(minLength: 4)
@@ -96,7 +96,7 @@ struct Pairing: View {
     private var scan: some View {
         VStack(alignment: .leading, spacing: 14) {
             top("Pair an iPhone")
-            if model.joined.isEmpty { quiet("Point the iPhone's camera at this code and open it in Safari. Several iPhones can scan it at the same time.") }
+            if model.joined.isEmpty { quiet("Point the iPhone's camera at this code and tap the link that appears. Several iPhones can scan it at the same time.") }
             else { joined("Paired with \(model.joined). Scan with the next iPhone, or close this.") }
             if model.invite.isEmpty {
                 if model.problem.isEmpty { quiet("This code has expired. Go back and show a new one.") }
@@ -147,9 +147,9 @@ struct Pairing: View {
     }
 
     private func guest(_ guest: Device) -> some View {
-        let about = [guest.by.map { "Invited by \($0)" }, guest.near ? nil : "not open right now"].compactMap { $0 }.joined(separator: ", ")
+        let about = [guest.tag, guest.by.map { "Invited by \($0)" }, guest.near ? nil : "not open right now"].compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: 12) {
-            Circle().fill(Color(hex: guest.near ? 0xa98be8 : 0x4c4658)).frame(width: 9, height: 9)
+            Dot(tint: guest.tint, near: guest.near)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: guest.name).font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 if !about.isEmpty { Text(verbatim: about).font(.system(size: 12)).foregroundStyle(Color(hex: 0xb7b0c6)).lineLimit(1).truncationMode(.middle) }

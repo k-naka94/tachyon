@@ -62,6 +62,12 @@ with several computers: in Tachyon on the iPhone, add a computer and scan its co
 one device, pick them in the menu beside Send. Each one gets its own direct connection and accepts or
 declines for itself.
 
+## Who is who
+
+Each phone that pairs gets its own color, one of twelve, and is called after it until someone types a name:
+"Blue iPhone". The phone's screen wears that color, and the computer shows it wherever you choose who to send
+to. A phone keeps its color on the next computer if it's still free there. Computers are always purple.
+
 ## A party
 
 For friends who are only here today. On a Mac or Linux computer, choose Devices, then Start a party.

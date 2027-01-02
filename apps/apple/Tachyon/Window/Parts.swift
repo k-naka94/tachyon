@@ -166,3 +166,17 @@ struct Floating: View {
         }
     }
 }
+
+/// A phone's own color, the same one its screen wears. Computers have none, so they get Tachyon's purple.
+/// Filled when the device is there, and only a ring when it isn't.
+struct Dot: View {
+    let tint: String?
+    let near: Bool
+    var size: CGFloat = 14
+
+    var body: some View {
+        let color = Color(hex: tint.flatMap { UInt32($0.dropFirst(), radix: 16) } ?? 0xa98be8)
+        Circle().fill(near ? color : .clear).overlay(Circle().strokeBorder(color.opacity(near ? 1 : 0.55), lineWidth: 2))
+            .frame(width: size, height: size).accessibilityHidden(true)
+    }
+}

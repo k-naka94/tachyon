@@ -180,6 +180,7 @@ struct Home: View {
         VStack(spacing: 6) {
             ForEach(model.parts.prefix(6)) { part in
                 HStack(spacing: 10) {
+                    Dot(tint: model.devices.first { $0.id == part.id }?.tint, near: true)
                     Text(verbatim: part.name).foregroundStyle(Color(hex: 0xf4f1fa)).truncationMode(.middle)
                     Spacer(minLength: 4)
                     Text(part.word).monospacedDigit().foregroundStyle(Color(hex: part.failed ? 0xffb4c0 : 0xcdbcf7)).fixedSize()
@@ -194,6 +195,7 @@ struct Home: View {
 
     private func ask(_ offer: Event) -> some View {
         VStack(spacing: 8) {
+            if let tint = model.tint(of: offer.from) { Dot(tint: tint, near: true, size: 22) }
             Text(verbatim: "\(offer.from) wants to send").font(.system(size: 19, weight: .semibold)).foregroundStyle(.white).lineLimit(2)
             Text(verbatim: Model.about(offer)).font(.system(size: 14)).foregroundStyle(Color(hex: 0xcfc8dd)).lineLimit(4)
             HStack(spacing: 10) {
@@ -326,10 +328,11 @@ private struct Chooser: View {
                 .buttonStyle(.plain).accessibilityLabel("Send to \(device.name)").accessibilityValue(chosen ? "On" : "Off")
             }
             Button { model.choose(device); close() } label: {
-                HStack {
+                HStack(spacing: 10) {
+                    Dot(tint: device.tint, near: device.near)
                     Text(verbatim: device.name).foregroundStyle(Color(hex: 0xf4f1fa)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 6)
-                    Text(device.near ? "Ready" : "Not open").font(.system(size: 12)).foregroundStyle(Color(hex: device.near ? 0xcdbcf7 : 0x8f889e))
+                    Text(verbatim: device.near ? device.tag ?? "Ready" : "Not open").font(.system(size: 12)).foregroundStyle(Color(hex: device.near ? 0xcdbcf7 : 0x8f889e))
                 }
                 .frame(maxWidth: .infinity, minHeight: 40).padding(.horizontal, 6).contentShape(Rectangle())
             }

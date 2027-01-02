@@ -18,6 +18,8 @@ Card {
     property var rows: []
     property string page: "list"       // "list", "codes", "scan" or "party"
     signal closed()
+    /** The color in words, for a phone whose owner gave it a name that doesn't say it. */
+    function tag(d) { return d.color && !d.name.startsWith(d.color) ? d.color + ", " : "" }
     function open(at) { page = at || "list"; visible = true; joined = ""; if (page === "scan") link.run({ do: "invite_phone" }); if (page === "party") link.run({ do: "start_party" }) }
     function endInvite() { if (rows.length) { rows = []; link.run({ do: "end_invite" }) } }
     function leave() {
@@ -55,11 +57,11 @@ Card {
                     property bool sure: false
                     width: parent.width; height: 52
                     Rectangle { width: parent.width; height: 1; color: "#1cffffff" }
-                    Rectangle { x: 2; anchors.verticalCenter: parent.verticalCenter; width: 9; height: 9; radius: 5; color: row.modelData.near ? "#a98be8" : "#4c4658" }
+                    Dot { x: 2; anchors.verticalCenter: parent.verticalCenter; device: row.modelData }
                     Column {
-                        x: 24; width: parent.width - 34 - remove.width; anchors.verticalCenter: parent.verticalCenter; spacing: 1
+                        x: 28; width: parent.width - 38 - remove.width; anchors.verticalCenter: parent.verticalCenter; spacing: 1
                         Text { width: parent.width; elide: Text.ElideRight; text: row.modelData.name; color: "#f4f1fa"; font.pixelSize: 15; font.weight: Font.Medium; textFormat: Text.PlainText }
-                        Text { width: parent.width; elide: Text.ElideRight; text: row.sure ? "Needs a new code to connect again." : row.modelData.near ? "Ready" : "Not open right now"; color: row.sure ? "#ffb4c0" : "#b7b0c6"; font.pixelSize: 12 }
+                        Text { width: parent.width; elide: Text.ElideRight; text: row.sure ? "Needs a new code to connect again." : card.tag(row.modelData) + (row.modelData.near ? "Ready" : "Not open right now"); color: row.sure ? "#ffb4c0" : "#b7b0c6"; font.pixelSize: 12 }
                     }
                     PushButton {
                         id: remove
@@ -94,7 +96,7 @@ Card {
         visible: card.page === "scan"
         x: 22; y: 22; width: parent.width - 44; spacing: 14
         Title { text: "Pair an iPhone" }
-        Quiet { text: card.joined ? "Paired with " + card.joined + ". Scan with the next iPhone, or close this." : "Point the iPhone's camera at this code and open it in Safari. Several iPhones can scan it at the same time."; color: card.joined ? "#cdbcf7" : "#cfc8dd" }
+        Quiet { text: card.joined ? "Paired with " + card.joined + ". Scan with the next iPhone, or close this." : "Point the iPhone's camera at this code and tap the link that appears. Several iPhones can scan it at the same time."; color: card.joined ? "#cdbcf7" : "#cfc8dd" }
         ScanCode { rows: card.rows; visible: card.rows.length > 0; anchors.horizontalCenter: parent.horizontalCenter }
         Quiet { font.pixelSize: 13; text: card.problem || (card.rows.length ? "Tachyon already on that iPhone? Open it there, tap ▾ and then Add a computer.\n\nNeeds the same network and iOS 26.4 or newer. If it can't connect, allow UDP port 47810 in this computer's firewall." : "This code has expired. Go back and show a new one."); color: card.problem ? "#ffb4c0" : "#cfc8dd" }
         PushButton { anchors.right: parent.right; text: card.joined ? "Close" : "Back"; main: !!card.joined; onClicked: card.joined ? card.closed() : card.back() }
@@ -127,11 +129,11 @@ Card {
                                 id: guest
                                 required property var modelData
                                 width: here.width; height: 50
-                                Rectangle { x: 2; anchors.verticalCenter: parent.verticalCenter; width: 9; height: 9; radius: 5; color: guest.modelData.near ? "#a98be8" : "#4c4658" }
+                                Dot { x: 2; anchors.verticalCenter: parent.verticalCenter; device: guest.modelData }
                                 Column {
-                                    x: 22; width: parent.width - 30 - away.width; anchors.verticalCenter: parent.verticalCenter; spacing: 1
+                                    x: 26; width: parent.width - 34 - away.width; anchors.verticalCenter: parent.verticalCenter; spacing: 1
                                     Text { width: parent.width; elide: Text.ElideRight; text: guest.modelData.name; color: "#f4f1fa"; font.pixelSize: 15; font.weight: Font.Medium; textFormat: Text.PlainText }
-                                    Text { width: parent.width; elide: Text.ElideRight; visible: text !== ""; text: (guest.modelData.by ? "Invited by " + guest.modelData.by : "") + (guest.modelData.near ? "" : (guest.modelData.by ? ", " : "") + "not open right now"); color: "#b7b0c6"; font.pixelSize: 12; font.capitalization: Font.MixedCase; textFormat: Text.PlainText }
+                                    Text { width: parent.width; elide: Text.ElideRight; visible: text !== ""; text: [card.tag(guest.modelData).slice(0, -2), guest.modelData.by ? "Invited by " + guest.modelData.by : "", guest.modelData.near ? "" : "not open right now"].filter(t => t).join(" · "); color: "#b7b0c6"; font.pixelSize: 12; font.capitalization: Font.MixedCase; textFormat: Text.PlainText }
                                 }
                                 PushButton { id: away; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; implicitHeight: 34; font.pixelSize: 14; text: "Remove"; Accessible.name: "Remove " + guest.modelData.name; onClicked: { link.run({ do: "forget", id: guest.modelData.id }); link.run({ do: "party_code" }) } }
                             }

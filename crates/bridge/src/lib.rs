@@ -127,6 +127,9 @@ pub struct Device {
     pub guest: bool,
     /// Which guest let this one in, if it wasn't this computer.
     pub by: Option<String>,
+    /// A phone's color: its name, and how CSS writes it.
+    pub color: Option<String>,
+    pub tint: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -287,6 +290,8 @@ impl Shared {
                 phone: false,
                 guest: false,
                 by: None,
+                color: None,
+                tint: None,
             })
             .collect();
         if let Some(phones) = self.phones() {
@@ -294,11 +299,13 @@ impl Shared {
                 let guest = phones.guest(&p.id);
                 Device {
                     near: phones.is_here(&p.id),
+                    tint: Some(p.tint()),
                     id: p.id,
                     name: p.name,
                     phone: true,
                     guest: guest.is_some(),
                     by: guest.flatten(),
+                    color: Some(p.color),
                 }
             }));
         }

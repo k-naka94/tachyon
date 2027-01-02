@@ -7,8 +7,13 @@ struct Device: Decodable, Identifiable, Equatable, Sendable {
     /// Only here for the party, and who let them in if it wasn't this computer.
     var guest: Bool?
     var by: String?
+    /// A phone's own color, in words and as "#rrggbb". Computers have none.
+    var color: String?
+    var tint: String?
 
     var isGuest: Bool { guest == true }
+    /// The color in words, for a phone whose owner gave it a name that doesn't say it.
+    var tag: String? { color.flatMap { name.hasPrefix($0) ? nil : $0 } }
 }
 
 struct Stranger: Decodable, Identifiable, Equatable, Sendable {

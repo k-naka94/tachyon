@@ -19,6 +19,8 @@ Window {
     readonly property bool atParty: pair.visible && pair.page === "party"
     property bool partyNext: false     // back to everyone after a second try for a few of them
     readonly property var guests: devices.filter(d => d.guest)
+    /** The device with this name, for its color. Always shown as there, because it is talking to us. */
+    function named(name) { const d = devices.filter(d => d.name === name); return d.length === 1 && d[0].tint ? { tint: d[0].tint, near: true } : null }
     readonly property var targets: toParty ? guests.filter(d => d.near) : devices.filter(d => to.includes(d.id))
     readonly property string who: toParty && targets.length !== 1 ? "the party" : targets.length === 1 ? targets[0].name : targets.length ? targets.length + " devices" : "the other device"
     property var parts: []             // how each one is doing, when sending to several
@@ -250,7 +252,8 @@ Window {
                     required property var modelData
                     readonly property string word: ({ reaching: "Reaching", waiting: "Waiting", sending: modelData.percent + "%", lost: "Reconnecting", sent: "Done", declined: "Declined", no_answer: "No answer", no_space: "No space" })[modelData.state] || "Couldn't send"
                     width: 290; height: 34; radius: 11; color: "#e617121f"; border.width: 1; border.color: "#24ffffff"
-                    Text { x: 13; width: parent.width - 36 - how.width; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: modelData.name; color: "#f4f1fa"; font.pixelSize: 14; textFormat: Text.PlainText }
+                    Dot { id: whose; x: 12; anchors.verticalCenter: parent.verticalCenter; device: ({ near: true, tint: (win.devices.find(d => d.id === modelData.id) || {}).tint }) }
+                    Text { x: 35; width: parent.width - 58 - how.width; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: modelData.name; color: "#f4f1fa"; font.pixelSize: 14; textFormat: Text.PlainText }
                     Text { id: how; anchors.right: parent.right; anchors.rightMargin: 13; anchors.verticalCenter: parent.verticalCenter; text: parent.word; font.pixelSize: 14; color: ["declined", "no_answer", "no_space", "changed", "failed"].includes(modelData.state) ? "#ffb4c0" : "#cdbcf7" }
                 }
             }
@@ -265,6 +268,7 @@ Window {
             Column {
                 id: asked
                 x: 20; y: 20; width: parent.width - 40; spacing: 8
+                Dot { visible: !!win.offer && !!win.named(win.offer.from); width: 22; height: 22; anchors.horizontalCenter: parent.horizontalCenter; device: win.offer && win.named(win.offer.from) || {} }
                 Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; color: "#ffffff"; font.pixelSize: 19; font.weight: Font.DemiBold; textFormat: Text.PlainText; text: win.offer ? win.offer.from + " wants to send" : "" }
                 Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WrapAtWordBoundaryOrAnywhere; maximumLineCount: 4; elide: Text.ElideRight; color: "#cfc8dd"; font.pixelSize: 14; lineHeight: 1.2; textFormat: Text.PlainText; text: win.offer ? win.about(win.offer) : "" }
                 Row {
@@ -363,8 +367,9 @@ Window {
                                 onClicked: { const id = line.modelData.id; win.partyNext = false; if (win.toParty) { win.toParty = false; win.to = [id] } else if (!line.chosen) win.to = win.to.concat([id]); else if (win.to.length > 1) win.to = win.to.filter(x => x !== id) }
                             }
                         }
-                        Text { x: tick.visible ? 42 : 14; width: parent.width - x - 84; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: line.modelData.name; color: "#f4f1fa"; font.pixelSize: 15; textFormat: Text.PlainText }
-                        Text { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: line.modelData.near ? "Ready" : "Not open"; color: line.modelData.near ? "#cdbcf7" : "#8f889e"; font.pixelSize: 12 }
+                        Dot { id: dot; x: tick.visible ? 42 : 14; anchors.verticalCenter: parent.verticalCenter; device: line.modelData }
+                        Text { x: dot.x + 24; width: parent.width - x - 76; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: line.modelData.name; color: "#f4f1fa"; font.pixelSize: 15; textFormat: Text.PlainText }
+                        Text { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: line.modelData.near ? pair.tag(line.modelData).slice(0, -2) || "Ready" : "Not open"; color: line.modelData.near ? "#cdbcf7" : "#8f889e"; font.pixelSize: 12 }
                     }
                     }
                     }

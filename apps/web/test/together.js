@@ -13,7 +13,10 @@ const people=d=>d.ev.filter(e=>e.is==='devices').at(-1)?.paired??[];
 let code=(await invite(mac)).link;
 const four=await Promise.all(['Ann','Ben','Cat',''].map(n=>phone(b,code,n)));
 ok((await Promise.all(four.map(ready))).every(Boolean),'four phones pair with one code at the same moment');await sleep(600);
-ok(JSON.stringify(people(mac).map(p=>p.name).sort())==='["Ann","Ben","Cat","iPhone"]'&&people(mac).every(p=>p.near),'the computer lists all four, each with its own name');
+ok(JSON.stringify(people(mac).map(p=>p.name).sort()).replace(/"[A-Z][a-z]+ iPhone"/,'"a color"')==='["Ann","Ben","Cat","a color"]'&&people(mac).every(p=>p.near),'the computer lists all four, each with its own name');
+const wears=p=>p.evaluate(()=>({word:document.querySelector('#me').textContent,tint:getComputedStyle(document.documentElement).getPropertyValue('--you')}));
+const worn=await Promise.all(four.map(wears)),told=people(mac).map(p=>p.color+p.tint).sort();
+ok(new Set(worn.map(w=>w.word)).size===4&&JSON.stringify(worn.map(w=>w.word+w.tint).sort())===JSON.stringify(told),'each phone wears its own color, the one the computer shows: '+worn.map(w=>w.word).join(', '));
 // A newer code, and closing the panel, don't shut out someone still adding the app.
 const early=(await invite(mac)).link;await invite(mac);mac.do({do:'end_invite'});await sleep(200);
 const late=await phone(b,early,'Dee');ok(await ready(late),'an earlier code still works after a new one was shown and the window was closed');
@@ -24,7 +27,7 @@ ok(people(mac).length===5,'and nothing was added for it');
 const photo=root+'/photo.jpg';fs.writeFileSync(photo,require('crypto').randomBytes(5e6));mac.ev.length=0;
 const all=[...four,late];mac.do({do:'send',to:people(mac).length?people(mac).map(p=>p.id):(mac.do({do:'forget',id:'0'.repeat(64)}),await mac.see('devices')).paired.map(p=>p.id),paths:[photo]});
 await Promise.all(all.map(p=>p.waitForSelector('#offer[open]')));await Promise.all(all.map((p,i)=>p.evaluate(s=>document.querySelector(s).click(),i===2?'#offer .no':'#offer .yes')));
-let end=await mac.see('not_sent');ok(end.why==='some'&&end.missing.length===1&&/^\w+, \w+ and 2 others got it\. Cat declined\./.test(end.text),'five phones at once: '+end.text);
+let end=await mac.see('not_sent');ok(end.why==='some'&&end.missing.length===1&&/^[\w ]+, [\w ]+ and 2 others got it\. Cat declined\./.test(end.text),'five phones at once: '+end.text);
 ok((await Promise.all([0,1,3,4].map(i=>all[i].waitForFunction(()=>!document.querySelector('#got').hidden).then(()=>1)))).length===4,'the four who accepted have the photo');
 mac.do({do:'send',to:end.missing,paths:[photo]});await four[2].waitForSelector('#offer[open]');await four[2].click('#offer .yes');await mac.see('sent');ok(true,'sending again reaches only the one who missed it');
 await b.close(); // Without a graphics card, many open pages slow everything down.
