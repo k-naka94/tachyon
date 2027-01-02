@@ -150,6 +150,8 @@ struct Home: View {
 
     private func fit(_ size: CGSize) { stage.width = max(200, size.width); stage.height = max(200, size.height) }
 
+    private var atParty: Bool { model.pairing && model.page == .party }
+
     private func above(_ top: CGFloat) -> some View {
         ZStack(alignment: .top) {
             let words = dropping ? "Let go to drop it in" : model.title
@@ -164,7 +166,10 @@ struct Home: View {
                 Button("Devices") { model.pairing.toggle() }.buttonStyle(Glass())
                 Button { desk.sound.on.toggle() } label: { Image(systemName: desk.sound.on ? "speaker.wave.2.fill" : "speaker.slash.fill").font(.system(size: 14)) }
                     .buttonStyle(RoundGlass()).accessibilityLabel("Sounds").accessibilityValue(desk.sound.on ? "On" : "Off")
-            }.padding(.horizontal, 14)
+            }
+            .padding(.horizontal, 14)
+            // The party card is wide enough to reach them in a small window.
+            .opacity(atParty ? 0 : 1).disabled(atParty).accessibilityHidden(atParty)
             if let offer = model.offer { ask(offer).padding(.horizontal, 12) }
         }
         .padding(.top, max(14, top + 4))

@@ -15,6 +15,8 @@ Window {
     // Everyone who is at the party when Send is pressed.
     property bool party: false
     property bool toParty: false
+    // The party card is wide enough to reach the buttons at the top in a small window.
+    readonly property bool atParty: pair.visible && pair.page === "party"
     property bool partyNext: false     // back to everyone after a second try for a few of them
     readonly property var guests: devices.filter(d => d.guest)
     readonly property var targets: toParty ? guests.filter(d => d.near) : devices.filter(d => to.includes(d.id))
@@ -286,9 +288,9 @@ Window {
             onLocated: link.show([item.path])
         }
 
-        PushButton { objectName: "partying"; visible: win.party && !preview.open; main: true; text: win.guests.length ? "Party, " + win.guests.length : "Party"; implicitHeight: 40; anchors.right: devicesButton.left; anchors.rightMargin: 8; y: 16; z: 600; onClicked: pair.visible && pair.page === "party" ? pair.visible = false : pair.open("party") }
-        PushButton { id: devicesButton; objectName: "devices"; text: "Devices"; implicitHeight: 40; anchors.right: parent.right; anchors.rightMargin: 64; y: 16; z: 600; visible: !preview.open; onClicked: pair.visible ? pair.visible = false : pair.open() }
-        SoundButton { x: parent.width - width - 16; y: 16; z: 600; visible: !preview.open }
+        PushButton { objectName: "partying"; visible: win.party && !preview.open && !win.atParty; main: true; text: win.guests.length ? "Party, " + win.guests.length : "Party"; implicitHeight: 40; anchors.right: devicesButton.left; anchors.rightMargin: 8; y: 16; z: 600; onClicked: pair.open("party") }
+        PushButton { id: devicesButton; objectName: "devices"; text: "Devices"; implicitHeight: 40; anchors.right: parent.right; anchors.rightMargin: 64; y: 16; z: 600; visible: !preview.open && !win.atParty; onClicked: pair.visible ? pair.visible = false : pair.open() }
+        SoundButton { x: parent.width - width - 16; y: 16; z: 600; visible: !preview.open && !win.atParty }
 
         // ---- bottom bar ----
         Rectangle {
