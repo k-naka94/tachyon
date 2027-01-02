@@ -9,15 +9,16 @@ Card {
     property string address: ""
     property string problem: ""
     property bool busy: false
+    property string joined: ""         // who paired last while a code was showing
     // The code an iPhone scans, one text per row, with 1 for dark.
     property var rows: []
     property string page: "list"       // "list", "codes" or "scan"
     signal closed()
-    function open(at) { page = at || "list"; visible = true; if (page === "scan") link.run({ do: "invite_phone" }) }
+    function open(at) { page = at || "list"; visible = true; joined = ""; if (page === "scan") link.run({ do: "invite_phone" }) }
     function endInvite() { if (rows.length) { rows = []; link.run({ do: "end_invite" }) } }
     function leave() {
         endInvite(); if (code) link.run({ do: "hide_code" })
-        typed.text = ""; where.text = ""; problem = ""; busy = false
+        typed.text = ""; where.text = ""; problem = ""; busy = false; joined = ""
     }
     function back() { leave(); page = "list" }
     width: 440
@@ -72,7 +73,7 @@ Card {
         Row {
             width: parent.width; spacing: 8
             PushButton { objectName: "iphone"; main: true; width: (parent.width - 8) / 2; text: "Pair an iPhone"; onClicked: card.open("scan") }
-            PushButton { objectName: "computer"; width: (parent.width - 8) / 2; text: "Mac, Linux or Android"; onClicked: card.page = "codes" }
+            PushButton { objectName: "computer"; width: (parent.width - 8) / 2; text: "Mac, Linux or Android"; onClicked: card.open("codes") }
         }
         Quiet { visible: !!card.problem; text: card.problem; color: "#ffb4c0" }
         Item {
@@ -87,10 +88,10 @@ Card {
         visible: card.page === "scan"
         x: 22; y: 22; width: parent.width - 44; spacing: 14
         Title { text: "Pair an iPhone" }
-        Quiet { text: "Point the iPhone's camera at this code and open it in Safari. It needs the same network and iOS 26.4 or newer." }
+        Quiet { text: card.joined ? "Paired with " + card.joined + ". Scan with the next iPhone, or close this." : "Point the iPhone's camera at this code and open it in Safari. Several iPhones can scan it at the same time."; color: card.joined ? "#cdbcf7" : "#cfc8dd" }
         ScanCode { rows: card.rows; visible: card.rows.length > 0; anchors.horizontalCenter: parent.horizontalCenter }
-        Quiet { font.pixelSize: 13; text: card.problem || (card.rows.length ? "Works for 15 minutes, for one iPhone. If it can't connect, allow UDP port 47810 in this computer's firewall." : "This code has expired. Go back and show a new one."); color: card.problem ? "#ffb4c0" : "#cfc8dd" }
-        PushButton { anchors.right: parent.right; text: "Back"; onClicked: card.back() }
+        Quiet { font.pixelSize: 13; text: card.problem || (card.rows.length ? "Tachyon already on that iPhone? Open it there, tap ▾ and then Add a computer.\n\nNeeds the same network and iOS 26.4 or newer. If it can't connect, allow UDP port 47810 in this computer's firewall." : "This code has expired. Go back and show a new one."); color: card.problem ? "#ffb4c0" : "#cfc8dd" }
+        PushButton { anchors.right: parent.right; text: card.joined ? "Close" : "Back"; main: !!card.joined; onClicked: card.joined ? card.closed() : card.back() }
     }
 
     Column {
@@ -109,7 +110,7 @@ Card {
                 Text { text: card.code; color: "#ffffff"; font.pixelSize: 30; font.weight: Font.Bold; font.family: "monospace"; font.letterSpacing: 1 }
                 PushButton { text: "Copy"; implicitHeight: 34; anchors.verticalCenter: parent.verticalCenter; onClicked: link.copy(card.code) }
             }
-            Quiet { font.pixelSize: 13; text: "Works for 5 minutes, for one device." + (card.address ? " If that device asks for an address, it's " + card.address + "." : "") }
+            Quiet { font.pixelSize: 13; text: (card.joined ? "Paired with " + card.joined + ". Type it on the next device, or close this." : "Works for 5 minutes, for as many devices as you like.") + (card.address ? " If that device asks for an address, it's " + card.address + "." : "") }
         }
         Rectangle { width: parent.width; height: 1; color: "#20ffffff" }
 

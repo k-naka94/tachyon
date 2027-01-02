@@ -5,6 +5,8 @@ import org.json.JSONObject
 import java.io.File
 
 data class Device(val id: String, val name: String, val near: Boolean)
+/** How one device is doing, when sending to several. */
+data class Part(val name: String, val state: String, val percent: Int)
 data class Stranger(val name: String, val at: String, val pairing: Boolean)
 
 /** Something the core says. `crates/bridge/src/lib.rs` lists what each kind carries. */
@@ -17,6 +19,7 @@ class Event(private val o: JSONObject) {
     private fun <T> each(key: String, make: (JSONObject) -> T): List<T> =
         o.optJSONArray(key)?.let { a -> List(a.length()) { make(a.getJSONObject(it)) } } ?: emptyList()
     val paired get() = each("paired") { Device(it.getString("id"), it.getString("name"), it.getBoolean("near")) }
+    val parts get() = each("parts") { Part(it.getString("name"), it.getString("state"), it.getInt("percent")) }
     val others get() = each("others") { Stranger(it.getString("name"), it.getString("at"), it.getBoolean("pairing")) }
 }
 

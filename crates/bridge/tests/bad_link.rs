@@ -152,7 +152,7 @@ fn says_when_the_link_stalls_or_breaks_and_carries_on() {
         .collect();
     fs::write(&file, &body).unwrap();
     a.run(Command::Send {
-        to: lap,
+        to: vec![lap],
         paths: vec![file],
     });
     let offer = until(&on_b, "offer", |e| match e {

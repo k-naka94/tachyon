@@ -47,6 +47,11 @@ const PROVE: Duration = Duration::from_secs(10);
 /// How many that haven't proved who they are may be connected at once.
 const MAX_STRANGERS: usize = 16;
 const MAX_STREAMS: usize = 16;
+/// How many phones one code can pair, and how many codes can work at once.
+const PER_CODE: u32 = 12;
+const MAX_CODES: usize = 4;
+/// Someone may still be adding the app to their phone when the code leaves the screen.
+const AFTER: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Phone {
@@ -84,6 +89,49 @@ struct Cert {
 struct Ticket {
     token: [u8; 16],
     until: Instant,
+    left: u32,
+}
+
+/// The codes that can still be used.
+#[derive(Default)]
+struct Tickets(Vec<Ticket>);
+
+impl Tickets {
+    fn add(&mut self, token: [u8; 16], until: Instant) {
+        self.tidy();
+        if self.0.len() >= MAX_CODES {
+            self.0.remove(0);
+        }
+        let left = PER_CODE;
+        self.0.push(Ticket { token, until, left });
+    }
+
+    fn end_by(&mut self, last: Instant) {
+        for ticket in &mut self.0 {
+            ticket.until = ticket.until.min(last);
+        }
+    }
+
+    fn tidy(&mut self) {
+        let now = Instant::now();
+        self.0.retain(|t| t.left > 0 && t.until > now);
+    }
+
+    fn any(&mut self) -> bool {
+        self.tidy();
+        !self.0.is_empty()
+    }
+
+    /// Each code pairs a limited number of phones.
+    fn take(&mut self, token: &str) -> bool {
+        self.tidy();
+        let Ok(given) = unhex(token).map(|t| blake3::hash(&t)) else {
+            return false;
+        };
+        // Compares hashes, so the time this takes says nothing about the token.
+        let right = self.0.iter_mut().find(|t| given == blake3::hash(&t.token));
+        right.map(|t| t.left -= 1).is_some()
+    }
 }
 
 pub struct Phones {
@@ -94,7 +142,9 @@ pub struct Phones {
     host: Option<String>,
     site: String,
     port: u16,
-    ticket: Mutex<Option<Ticket>>,
+    tickets: Mutex<Tickets>,
+    /// Held while the saved list changes, because several phones can pair at the same moment.
+    list: Mutex<()>,
     here: Mutex<HashMap<DeviceId, Connection>>,
     /// Changes whenever a phone connects, or the door should open or close.
     change: watch::Sender<u64>,
@@ -147,7 +197,8 @@ impl Phones {
             host,
             site,
             port,
-            ticket: Mutex::default(),
+            tickets: Mutex::default(),
+            list: Mutex::default(),
             here: Mutex::default(),
             change: watch::channel(0).0,
             strangers: Arc::new(Semaphore::new(MAX_STRANGERS)),
@@ -181,9 +232,14 @@ impl Phones {
     }
 
     pub fn forget(&self, id: &DeviceId) -> Result<()> {
-        let mut all = self.all();
-        all.retain(|p| p.id != *id);
-        self.store.set_keep(PHONES, &all)?;
+        {
+            let _list = self.list.lock().unwrap();
+            let mut all = self.all();
+            all.retain(|p| p.id != *id);
+            self.store.set_keep(PHONES, &all)?;
+        }
+        // Otherwise a code it still knows would let it straight back in.
+        *self.tickets.lock().unwrap() = Tickets::default();
         if let Some(phone) = self.here.lock().unwrap().remove(id) {
             phone.close(VarInt::from_u32(1), b"forgotten");
         }
@@ -191,17 +247,16 @@ impl Phones {
         Ok(())
     }
 
-    /// Lets one phone pair, and returns the address for it to scan. What matters in it comes
-    /// after the #, which browsers never send to the website.
+    /// Lets phones pair for a while, and returns the address for them to scan. Codes shown
+    /// before keep working. What matters in it comes after the #, which browsers never send to
+    /// the website.
     pub fn invite(&self, at: IpAddr, time: Duration) -> Result<String> {
         let token = random::<16>()?;
         let certs = self.certs()?;
         // Written shorter than hex, which makes the code easier to scan.
         let print = SHORT.encode(unhex(&fingerprint(current(&certs)?)?)?);
-        *self.ticket.lock().unwrap() = Some(Ticket {
-            token,
-            until: Instant::now() + time,
-        });
+        let until = Instant::now() + time;
+        self.tickets.lock().unwrap().add(token, until);
         self.nudge();
         Ok(format!(
             "{}{PAGE}#{at}/{}/{}/{print}",
@@ -211,8 +266,10 @@ impl Phones {
         ))
     }
 
+    /// The code is no longer on screen. Phones that scanned it get a little longer.
     pub fn end_invite(&self) {
-        *self.ticket.lock().unwrap() = None;
+        let last = Instant::now() + AFTER;
+        self.tickets.lock().unwrap().end_by(last);
         self.nudge();
     }
 
@@ -221,11 +278,7 @@ impl Phones {
     }
 
     fn inviting(&self) -> bool {
-        let mut ticket = self.ticket.lock().unwrap();
-        if ticket.as_ref().is_some_and(|t| t.until < Instant::now()) {
-            *ticket = None;
-        }
-        ticket.is_some()
+        self.tickets.lock().unwrap().any()
     }
 
     /// This computer's certificates, topped up if time has used some.
@@ -365,8 +418,10 @@ impl Phones {
         let id = DeviceId(blake3::derive_key("tachyon phone", &key));
         let known = self.get(&id);
         let phone = match (known, knock.token) {
+            // Someone may have given their phone a better name since.
+            (Some(_), _) if !knock.name.trim().is_empty() => Some(self.rename(&id, &knock.name)?),
             (Some(phone), _) => Some(phone),
-            (None, Some(token)) if self.take_ticket(&token) => {
+            (None, Some(token)) if self.tickets.lock().unwrap().take(&token) => {
                 let phone = self.add(id, &knock.name, &knock.key)?;
                 self.events.paired(&phone);
                 Some(phone)
@@ -396,24 +451,34 @@ impl Phones {
         Ok((connection, phone))
     }
 
-    /// Each code pairs one phone.
-    fn take_ticket(&self, token: &str) -> bool {
-        if !self.inviting() {
-            return false;
-        }
-        let mut ticket = self.ticket.lock().unwrap();
-        let right = ticket.as_ref().is_some_and(|t| {
-            // Compares hashes, so the time this takes says nothing about the token.
-            unhex(token).is_ok_and(|given| blake3::hash(&given) == blake3::hash(&t.token))
-        });
-        if right {
-            *ticket = None;
-        }
-        right
+    fn add(&self, id: DeviceId, name: &str, key: &str) -> Result<Phone> {
+        let _list = self.list.lock().unwrap();
+        let mut all = self.all();
+        let name = self.free_name(&all, name);
+        let key = key.to_owned();
+        let phone = Phone { id, name, key };
+        all.push(phone.clone());
+        self.store.set_keep(PHONES, &all)?;
+        Ok(phone)
     }
 
-    fn add(&self, id: DeviceId, name: &str, key: &str) -> Result<Phone> {
+    fn rename(&self, id: &DeviceId, name: &str) -> Result<Phone> {
+        let _list = self.list.lock().unwrap();
         let mut all = self.all();
+        let at = all.iter().position(|p| p.id == *id);
+        let mut phone = all.remove(at.context("no longer paired")?);
+        let name = self.free_name(&all, name);
+        let same = phone.name == name;
+        phone.name = name;
+        all.insert(at.unwrap_or_default(), phone.clone());
+        if !same {
+            self.store.set_keep(PHONES, &all)?;
+        }
+        Ok(phone)
+    }
+
+    /// A name no other device has, so nobody can pass for one that is already trusted.
+    fn free_name(&self, others: &[Phone], name: &str) -> String {
         let base: String = printable(name).trim().chars().take(40).collect();
         let base = if base.is_empty() {
             "iPhone".into()
@@ -423,7 +488,7 @@ impl Phones {
         let devices = self.store.peers().unwrap_or_default();
         let taken = |name: &str| {
             let same = |other: &str| other.eq_ignore_ascii_case(name);
-            all.iter().any(|p| same(&p.name)) || devices.iter().any(|p| same(&p.name))
+            others.iter().any(|p| same(&p.name)) || devices.iter().any(|p| same(&p.name))
         };
         let mut name = base.clone();
         let mut n = 2;
@@ -431,11 +496,7 @@ impl Phones {
             name = format!("{base} {n}");
             n += 1;
         }
-        let key = key.to_owned();
-        let phone = Phone { id, name, key };
-        all.push(phone.clone());
-        self.store.set_keep(PHONES, &all)?;
-        Ok(phone)
+        name
     }
 
     /// Looks after one phone until it leaves.
@@ -599,6 +660,33 @@ mod tests {
         let cert = Cert::new(now() - DAY / 2).unwrap();
         cert.identity().unwrap();
         assert_eq!(fingerprint(&cert).unwrap().len(), 64);
+    }
+
+    #[test]
+    fn a_code_pairs_several_phones_but_not_forever() {
+        let soon = || Instant::now() + Duration::from_secs(60);
+        let mut codes = Tickets::default();
+        assert!(!codes.any() && !codes.take(&hex(&[0; 16])));
+        codes.add([1; 16], soon());
+        codes.add([2; 16], soon());
+        for n in 0..PER_CODE {
+            assert!(codes.take(&hex(&[1; 16])), "phone {n}");
+        }
+        assert!(!codes.take(&hex(&[1; 16])), "a code has a limit");
+        assert!(codes.take(&hex(&[2; 16])), "others still work");
+        for bad in ["", "zz", "02", &hex(&[3; 16])] {
+            assert!(!codes.take(bad));
+        }
+        codes.end_by(Instant::now());
+        assert!(
+            !codes.any() && !codes.take(&hex(&[2; 16])),
+            "its time is up"
+        );
+        for n in 0..=MAX_CODES as u8 {
+            codes.add([n; 16], soon());
+        }
+        assert!(!codes.take(&hex(&[0; 16])), "only the newest few count");
+        assert!(codes.take(&hex(&[1; 16])));
     }
 
     #[test]

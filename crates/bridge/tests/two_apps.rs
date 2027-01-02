@@ -79,7 +79,7 @@ fn find_pair_and_send() {
     fs::write(&file, "hi").unwrap();
     let send = || {
         a.run(Command::Send {
-            to: lap,
+            to: vec![lap],
             paths: vec![file.clone()],
         })
     };
@@ -237,5 +237,114 @@ fn stopping_frees_the_port_with_phones_on() {
         app.stop();
         std::net::TcpListener::bind("0.0.0.0:47937").expect("TCP is free again");
         std::net::UdpSocket::bind("0.0.0.0:47937").expect("UDP is free again");
+    }
+}
+
+/// Shows a code on `host`, and returns its name for everyone who joins with it.
+fn pair(host: (&App, &Receiver<Event>), port: u16, joining: &[(&App, &Receiver<Event>)]) {
+    host.0.run(Command::ShowCode);
+    let code = until(host.1, |e| match e {
+        Event::Code { code, .. } => Some(code.clone()),
+        _ => None,
+    });
+    for (app, _) in joining {
+        app.run(Command::Pair {
+            at: format!("127.0.0.1:{port}"),
+            code: code.clone(),
+        });
+    }
+    for (_, on) in joining {
+        until(on, |e| matches!(e, Event::Paired { .. }).then_some(()));
+    }
+}
+
+#[test]
+fn one_code_pairs_everyone_and_one_send_reaches_them_all() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, on_a) = open(tmp.path(), "Desk", 47951);
+    let others: Vec<_> = ["Ann", "Ben", "Cat", "Dan"]
+        .iter()
+        .enumerate()
+        .map(|(n, name)| open(tmp.path(), name, 47952 + n as u16))
+        .collect();
+    let joining: Vec<_> = others.iter().map(|(app, on)| (app, on)).collect();
+    pair((&a, &on_a), 47951, &joining);
+    let all = until(&on_a, |e| match e {
+        Event::Devices { paired, .. } => {
+            (paired.iter().filter(|d| d.near).count() == 4).then(|| paired.clone())
+        }
+        _ => None,
+    });
+    let id = |name: &str| all.iter().find(|d| d.name == name).unwrap().id;
+
+    let file = tmp.path().join("photo.jpg");
+    fs::write(&file, vec![7u8; 3_000_000]).unwrap();
+    let answer = |n: usize, accept| {
+        let (app, on) = &others[n];
+        let offer = until(on, |e| match e {
+            Event::Offer { offer, .. } => Some(*offer),
+            _ => None,
+        });
+        app.run(Command::Answer { offer, accept });
+    };
+    let end = || {
+        let mut last = Vec::new();
+        until(&on_a, |e| match e {
+            Event::Parts { parts } => {
+                last = parts.iter().map(|p| (p.name.clone(), p.state)).collect();
+                None
+            }
+            Event::Sent => Some(("sent", String::new(), Vec::new(), last.clone())),
+            Event::NotSent { why, text, missing } => {
+                Some((*why, text.clone(), missing.clone(), last.clone()))
+            }
+            _ => None,
+        })
+    };
+    let to = ["Ann", "Ben", "Cat", "Dan"].map(id).to_vec();
+    let paths = vec![file.clone()];
+
+    // Two accept, one declines and one never answers.
+    a.run(Command::Send {
+        to: to.clone(),
+        paths: paths.clone(),
+    });
+    answer(0, true);
+    answer(1, false);
+    answer(2, true);
+    let (why, text, missing, parts) = end();
+    assert_eq!(why, "some");
+    assert_eq!(
+        text,
+        "Ann and Cat got it. Ben declined. Dan didn't answer. Send again to try only them."
+    );
+    assert_eq!(missing, [id("Ben"), id("Dan")]);
+    let states: Vec<_> = parts.iter().map(|(_, s)| *s).collect();
+    assert_eq!(states, ["sent", "declined", "sent", "no_answer"]);
+
+    // Trying again reaches only those who missed it.
+    a.run(Command::Send { to: missing, paths });
+    answer(1, true);
+    until(&others[3].1, |e| {
+        matches!(e, Event::Withdrawn { .. }).then_some(())
+    });
+    answer(3, true);
+    assert_eq!(end().0, "sent");
+    for name in ["Ann", "Ben", "Cat", "Dan"] {
+        let got = fs::read(tmp.path().join(name).join("in/photo.jpg")).unwrap();
+        assert_eq!(got.len(), 3_000_000);
+        assert!(!tmp.path().join(name).join("in/photo (2).jpg").exists());
+    }
+
+    // Taking it back ends it everywhere.
+    let paths = vec![file];
+    a.run(Command::Send { to, paths });
+    for (_, on) in &others {
+        until(on, |e| matches!(e, Event::Offer { .. }).then_some(()));
+    }
+    a.run(Command::Cancel);
+    assert_eq!(end().0, "cancelled");
+    for (_, on) in &others {
+        until(on, |e| matches!(e, Event::Withdrawn { .. }).then_some(()));
     }
 }

@@ -2,6 +2,7 @@
 //! so the same two functions serve every platform's window.
 
 mod ffi;
+mod group;
 mod pace;
 
 use std::{
@@ -16,14 +17,19 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use group::{Group, Part};
 use pace::{Beat, Pace};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tachyon_core::{
     join_pairing, new_code, printable, send, send_to_phone, Decision, DeviceId, Found, Nearby,
     Offer, Peer, Phone, PhoneEvents, Phones, Progress, Receiver, ReceiverEvents, SendError,
     SendOptions, Sighting, Store, DEFAULT_PORT, LOST, REPLACED, SITE,
 };
-use tokio::{runtime::Runtime, sync::oneshot, task::AbortHandle};
+use tokio::{
+    runtime::Runtime,
+    sync::oneshot,
+    task::{AbortHandle, JoinSet},
+};
 
 const PAIRING_TIME: Duration = Duration::from_secs(300);
 /// Longer, because the web app is put on the home screen in between.
@@ -55,8 +61,10 @@ pub struct Config {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Command {
+    /// `to` is one device, or a list of them.
     Send {
-        to: DeviceId,
+        #[serde(deserialize_with = "one_or_more")]
+        to: Vec<DeviceId>,
         paths: Vec<PathBuf>,
     },
     Cancel,
@@ -84,6 +92,19 @@ pub enum Command {
     Gone {
         key: String,
     },
+}
+
+fn one_or_more<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<DeviceId>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum To {
+        One(DeviceId),
+        More(Vec<DeviceId>),
+    }
+    Ok(match To::deserialize(from)? {
+        To::One(id) => vec![id],
+        To::More(ids) => ids,
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -129,6 +150,10 @@ pub enum Event {
         #[serde(flatten)]
         beat: Beat,
     },
+    /// How each device is doing, when sending to several.
+    Parts {
+        parts: Vec<Part>,
+    },
     /// The connection dropped, and it is trying to get it back.
     Reconnecting,
     /// Nothing has moved for a few seconds, though the connection hasn't ended. Progress
@@ -140,10 +165,12 @@ pub enum Event {
         name: String,
     },
     Sent,
-    /// `why` is one of: declined, no_answer, cancelled, no_space, changed, lost, failed.
+    /// `why` is one of: declined, no_answer, cancelled, no_space, changed, lost, failed, or
+    /// some, when only some of the devices got it. `missing` is who didn't.
     NotSent {
         why: &'static str,
         text: String,
+        missing: Vec<DeviceId>,
     },
     Offer {
         offer: u64,
@@ -253,6 +280,17 @@ impl Shared {
         others.sort_by(|a, b| a.name.cmp(&b.name));
         drop(found);
         (self.tell)(Event::Devices { paired, others });
+    }
+
+    fn name_of(&self, id: &DeviceId) -> Option<String> {
+        let phone = self.phones().and_then(|p| p.get(id)).map(|p| p.name);
+        phone.or_else(|| self.store.peer(id).map(|p| p.name))
+    }
+
+    fn parts(&self, group: &Group) {
+        if let Some(parts) = group.parts() {
+            (self.tell)(Event::Parts { parts });
+        }
     }
 
     fn where_is(&self, id: &DeviceId) -> Option<SocketAddr> {
@@ -373,6 +411,9 @@ impl ReceiverEvents for Window {
     }
 }
 
+/// The send that is under way.
+type Going = (AbortHandle, Arc<Group>);
+
 pub struct App {
     runtime: Runtime,
     shared: Arc<Shared>,
@@ -381,7 +422,7 @@ pub struct App {
     own_discovery: bool,
     name: String,
     wait: Duration,
-    sending: Arc<Mutex<Option<AbortHandle>>>,
+    sending: Arc<Mutex<Option<Going>>>,
 }
 
 impl App {
@@ -516,12 +557,9 @@ impl App {
             Command::Send { to, paths } => self.send(to, paths),
             Command::Cancel => {
                 if let Some(task) = self.sending.lock().unwrap().take() {
-                    task.abort();
+                    task.0.abort();
                     self.shared.going.lock().unwrap().reset();
-                    tell(Event::NotSent {
-                        why: "cancelled",
-                        text: "Cancelled. Everything is back.".into(),
-                    });
+                    tell(task.1.stopped());
                 }
             }
             Command::Answer { offer, accept } => {
@@ -654,26 +692,40 @@ impl App {
         });
     }
 
-    fn send(&self, to: DeviceId, paths: Vec<PathBuf>) {
+    fn send(&self, mut to: Vec<DeviceId>, paths: Vec<PathBuf>) {
+        let mut seen = std::collections::HashSet::new();
+        to.retain(|id| seen.insert(*id));
         let mut sending = self.sending.lock().unwrap();
-        if sending.is_some() {
+        if sending.is_some() || to.is_empty() {
             return;
         }
         let (shared, wait) = (self.shared.clone(), self.wait);
         let slot = self.sending.clone();
         shared.going.lock().unwrap().reset();
+        let group = Arc::new(Group::new(to.iter().map(|id| {
+            let name = shared.name_of(id);
+            (*id, name.unwrap_or_else(|| "That device".into()))
+        })));
+        let all = group.clone();
         let task = self.runtime.spawn(async move {
-            let event = match deliver(&shared, to, &paths, wait).await {
-                Ok(()) => Event::Sent,
-                Err((why, text)) => Event::NotSent { why, text },
-            };
+            // Ending this task ends all of them.
+            let mut each = JoinSet::new();
+            for (n, id) in to.into_iter().enumerate() {
+                let (shared, group, paths) = (shared.clone(), all.clone(), paths.clone());
+                each.spawn(async move {
+                    let end = deliver(&shared, &group, n, id, &paths, wait).await;
+                    group.ended(n, end);
+                    shared.parts(&group);
+                });
+            }
+            while each.join_next().await.is_some() {}
             // Whoever empties the slot tells the window, so it hears about the end once.
             if slot.lock().unwrap().take().is_some() {
                 shared.going.lock().unwrap().reset();
-                (shared.tell)(event);
+                (shared.tell)(all.outcome());
             }
         });
-        *sending = Some(task.abort_handle());
+        *sending = Some((task.abort_handle(), group));
     }
 
     pub fn stop(self) {
@@ -687,51 +739,63 @@ impl App {
     }
 }
 
+/// Sends to one device of a group, `n` being its place in it.
 async fn deliver(
     shared: &Arc<Shared>,
+    group: &Arc<Group>,
+    n: usize,
     to: DeviceId,
     paths: &[PathBuf],
     wait: Duration,
 ) -> Result<(), (&'static str, String)> {
     let phone = shared.phones().filter(|p| p.get(&to).is_some());
-    let name = match phone {
-        Some(ref phones) => phones.get(&to).map(|p| p.name),
-        None => shared.store.peer(&to).map(|p| p.name),
-    };
+    let name = shared.name_of(&to);
     let name = name.ok_or(("failed", "That device isn't paired any more.".to_owned()))?;
     let options = SendOptions {
         addr: shared.where_is(&to),
         ..SendOptions::default()
     };
     let (asked, mut asking) = tokio::sync::mpsc::unbounded_channel();
-    let out = shared.clone();
-    let report = move |progress| {
-        let event = match progress {
-            Progress::Skipped(path) => Event::Skipped {
-                name: printable(&path.file_name().unwrap_or_default().to_string_lossy()),
-            },
-            Progress::Waiting => {
-                let _ = asked.send(true);
+    let (out, all) = (shared.clone(), group.clone());
+    let report = move |progress| match progress {
+        // Every device gets the same files, so this is said once.
+        Progress::Skipped(_) if n > 0 => {}
+        Progress::Skipped(path) => (out.tell)(Event::Skipped {
+            name: printable(&path.file_name().unwrap_or_default().to_string_lossy()),
+        }),
+        Progress::Waiting => {
+            let _ = asked.send(true);
+            if all.waiting(n) {
                 let seconds = wait.as_secs();
-                Event::Waiting { seconds }
+                (out.tell)(Event::Waiting { seconds });
             }
-            Progress::Sending { done, total } => {
-                let _ = asked.send(false);
-                let now = Instant::now();
-                let mut going = out.going.lock().unwrap();
-                going.moved(now, done, total);
-                if !out.tick(done >= total) {
-                    return;
-                }
-                let beat = going.beat(now);
-                Event::Sending { done, total, beat }
+            out.parts(&all);
+        }
+        Progress::Sending { done, total } => {
+            let _ = asked.send(false);
+            let now = Instant::now();
+            let mut going = out.going.lock().unwrap();
+            let sum = all.moved(n, done, total);
+            going.moved(now, sum.moved, sum.moving);
+            if !out.tick(done >= total) {
+                return;
             }
-            Progress::Reconnecting => {
-                out.going.lock().unwrap().reset();
-                Event::Reconnecting
+            let beat = going.beat(now);
+            (out.tell)(Event::Sending {
+                done: sum.moved,
+                total: sum.whole,
+                beat,
+            });
+            drop(going);
+            out.parts(&all);
+        }
+        Progress::Reconnecting => {
+            out.going.lock().unwrap().reset();
+            if all.lost(n) {
+                (out.tell)(Event::Reconnecting);
             }
-        };
-        (out.tell)(event);
+            out.parts(&all);
+        }
     };
     // Runs out only while the other person is being asked.
     let patience = async {

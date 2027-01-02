@@ -14,8 +14,11 @@ try{const app=site+'/tachyon/app/',old=/Open Tachyon on your computer/;let p=awa
  p=await open(true,await fresh(),'a3');await d.see('paired');await sleep(700);ok(!await card(p),'opened from the Home Screen: pairs by itself, and no card is left');
  await p.reload();await sleep(1500);ok(!await card(p),'opening it again shows no card');
  let link=await fresh();const back=[...link.split('#')[1].split('/')];p=await open(true,link.replace(/#.*/,'#'+[back[0],'47899',...back.slice(2)].join('/')));ok(/^Pairing with your computer/.test(await card(p)),'keeps trying while the computer does not answer');
- p=await open(true,link);await d.see('paired');p=await open(true,link);await sleep(1500);await p.screenshot({path:root+'/a5.png'});ok(/^This code has run out/.test(await card(p)),'a used code says so');
- link=await fresh();await p.evaluate(x=>navigator.clipboard.writeText(x),link);await p.click('#welcome button:text-is("Paste")');await d.see('paired');await sleep(600);ok(!await card(p),'pairs from a pasted address');
+ p=await open(true,link);await d.see('paired');p=await open(true,link);await d.see('paired');await sleep(700);ok(!await card(p),'the same code pairs the next phone too');
+ p=await open(true,link.replace(/\/[^/]+(\/[^/]+)$/,'/AAAAAAAAAAAAAAAAAAAAAA$1'));await sleep(1500);await p.screenshot({path:root+'/a5.png'});ok(/^This code has run out/.test(await card(p)),'a code that no longer works says so');
+ await p.click('#welcome button:text-is("Scan the new code")');await sleep(1200);ok(/can't use the camera/.test(await card(p)),'without a camera it says what to do');await p.click('#welcome button:text-is("Not now")');ok(!await card(p),'and can be put away');
+ // Another computer's code, on a phone that has the app already.
+ p=await open(false,await fresh());const c2=p.context();p=await open(false,await fresh(),'a8',c2);ok(/^Open Tachyon from your Home Screen/.test(await card(p)),'a second code points to the app that is already there');await p.click('#welcome button');ok(/^Add Tachyon to your Home Screen/.test(await card(p)),'and still shows how to add it');
  p=await open(false,app,'a6');t=await card(p);ok(/^Scan the code on your computer/.test(t)&&!old.test(t),'without a code: says where the code is');await away(p,'without a code');
  p=await open(false,app+'#1.2.3.4/47810/zz/zz','a7');ok(/can't be read/.test(await card(p)),'a code it does not know');await away(p,'a code it does not know');
  // An older copy is kept on the phone, and the website has a newer one.

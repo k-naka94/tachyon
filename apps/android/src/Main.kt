@@ -216,7 +216,7 @@ class Main : Activity() {
     private fun bar() {
         val flying = stage.phase == Stage.Phase.FLIGHT
         val target = model.target
-        val now = listOf(flying, stage.answer, model.percent >= 100, model.arrived, target?.name, model.canSend, model.devices.size, model.receiving, model.saving).toString()
+        val now = listOf(flying, stage.answer, model.percent >= 100, model.arrived, target?.id, model.who, model.canSend, model.devices.size, model.receiving, model.saving).toString()
         if (now == buttons) return
         buttons = now
         with(p) {
@@ -225,7 +225,7 @@ class Main : Activity() {
                 model.arrived -> listOf(button("Show in Files", true) { reveal() }.share(), button("Clear") { model.putAway() })
                 else -> listOfNotNull(
                     button("+") { add() }.apply { textSize = 22f; contentDescription = "Add" }.on(!model.receiving && !model.saving),
-                    button(if (target == null) "Pair a device" else "Send to ${target.name}", true) { if (target == null) model.pair(true) else model.send() }.share().on(target == null || model.canSend),
+                    button(if (target == null) "Pair a device" else "Send to ${model.who}", true) { if (target == null) model.pair(true) else model.send() }.share().on(target == null || model.canSend),
                     if (model.devices.isEmpty()) null else button("⋯") { devices() }.apply { contentDescription = "Choose a device" },
                 )
             }, 8)
@@ -248,8 +248,15 @@ class Main : Activity() {
         "A folder" to { ask(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), FOLDER) }, "Paste" to ::paste,
     ))
 
-    private fun devices() = sheet("Send to", model.devices.map { d -> ((if (d.id == model.to) "✓  " else "") + d.name + (if (d.near) "" else " (not seen)")) to { model.to = d.id } } +
+    private fun devices() = sheet("Send to", model.devices.map { d -> ((if (d.id in model.to) "✓  " else "") + d.name + (if (d.near) "" else " (not seen)")) to { model.choose(d) } } +
+        (if (model.devices.size > 1) listOf<Pair<String, () -> Unit>>("Send to several" to ::several) else emptyList()) +
         listOf<Pair<String, () -> Unit>>("Pair another device" to { model.pair(true) }, "Unpair a device" to ::unpair))
+
+    private fun several() {
+        root.post {
+            sheet("Send to several. Tap each one.", model.devices.map { d -> ((if (d.id in model.to) "✓  " else "") + d.name + (if (d.near) "" else " (not seen)")) to { model.toggle(d); several() } } + ("Done" to {}))
+        }
+    }
 
     private fun unpair() {
         root.post {
@@ -364,7 +371,7 @@ class Main : Activity() {
             code.text = model.code
             show.visibility = if (model.code.isEmpty()) View.VISIBLE else View.GONE
             about.visibility = code.visibility
-            about.text = "Works for 5 minutes, for one device." + (if (model.address.isEmpty()) "" else " If that device asks for an address, it's ${model.address}.")
+            about.text = (if (model.joined.isEmpty()) "Works for 5 minutes, for as many devices as you like." else "Paired with ${model.joined}. Type it on the next device, or close this.") + (if (model.address.isEmpty()) "" else " If that device asks for an address, it's ${model.address}.")
             problem.text = model.problem
             problem.visibility = if (model.problem.isEmpty()) View.GONE else View.VISIBLE
             go.text = if (model.joining) "Pairing" else "Pair"

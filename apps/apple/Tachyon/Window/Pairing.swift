@@ -93,12 +93,14 @@ struct Pairing: View {
     private var scan: some View {
         VStack(alignment: .leading, spacing: 14) {
             top("Pair an iPhone")
-            quiet("Point the iPhone's camera at this code and open it in Safari. It needs the same network and iOS 26.4 or newer.")
+            if model.joined.isEmpty { quiet("Point the iPhone's camera at this code and open it in Safari. Several iPhones can scan it at the same time.") }
+            else { joined("Paired with \(model.joined). Scan with the next iPhone, or close this.") }
             if model.invite.isEmpty {
                 if model.problem.isEmpty { quiet("This code has expired. Go back and show a new one.") }
             } else {
                 ScanCode(rows: model.invite).frame(width: 300, height: 300).frame(maxWidth: .infinity)
-                quiet("Works for 15 minutes, for one iPhone.")
+                quiet("Tachyon already on that iPhone? Open it there, tap ▾ and then Add a computer.")
+                quiet("Needs the same network and iOS 26.4 or newer.")
             }
             wrong
             back
@@ -120,7 +122,8 @@ struct Pairing: View {
                     Text(verbatim: model.code).font(.system(size: 28, weight: .bold, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.6).textSelection(.enabled)
                     Button("Copy") { copy(model.code) }.buttonStyle(Glass())
                 }
-                quiet("Works for 5 minutes, for one device." + (model.address.isEmpty ? "" : " If that device asks for an address, it's \(model.address)."))
+                if !model.joined.isEmpty { joined("Paired with \(model.joined). Type it on the next device, or close this.") }
+                quiet("Works for 5 minutes, for as many devices as you like." + (model.address.isEmpty ? "" : " If that device asks for an address, it's \(model.address)."))
             }
             #if os(iOS)
             HStack(spacing: 8) {
@@ -166,6 +169,7 @@ struct Pairing: View {
     private var line: some View { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
     private func heading(_ text: String) -> some View { Text(text).font(.system(size: 15, weight: .semibold)) }
     private func quiet(_ text: String) -> some View { Text(verbatim: text).font(.system(size: 14)).foregroundStyle(Color(hex: 0xcfc8dd)).fixedSize(horizontal: false, vertical: true) }
+    private func joined(_ text: String) -> some View { Text(verbatim: text).font(.system(size: 14, weight: .medium)).foregroundStyle(Color(hex: 0xcdbcf7)).fixedSize(horizontal: false, vertical: true) }
     private func field(_ hint: String, _ text: Binding<String>) -> some View {
         TextField(hint, text: text)
             .textFieldStyle(.plain).font(.system(size: 16)).autocorrectionDisabled()

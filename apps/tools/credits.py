@@ -26,5 +26,8 @@ out = ["Tachyon is built with these open source parts. Thank you to everyone who
        "Also inside: the Rust standard library (MIT or Apache-2.0, https://github.com/rust-lang/rust), and on Android",
        "the Kotlin standard library (Apache-2.0, https://github.com/JetBrains/kotlin). The Linux app uses Qt under the","LGPL 3. Its license texts come inside the AppImage."]
 for text, names in texts.items(): out += ["", "=" * 78, *names, "-" * 78, text]
+# The iPhone page reads codes with this one. It isn't a Rust part, so it is named here.
+apache = next(t for t in texts if "Apache License" in t and "Version 2.0" in t)
+out += ["", "=" * 78, "jsQR 1.4.0 (Apache-2.0) https://github.com/cozmo/jsQR", "-" * 78, apache]
 (root / "CREDITS.txt").write_text("\n".join(out) + "\n")
 print(len(used), "parts,", len(texts), "different texts")

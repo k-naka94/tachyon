@@ -11,6 +11,7 @@ struct Home: View {
     #endif
 
     let desk: Desk
+    @State private var picking = false
     @State private var dropping = false
     @State private var choosing = false
     @State private var swapping = false
@@ -30,7 +31,7 @@ struct Home: View {
             .onAppear {
                 stage.calm = calm; desk.hum(phase == .active)
                 // For the build's own screenshots: open -a Tachyon --args -show scan
-                if let page = UserDefaults.standard.string(forKey: "show") { model.pairing = true; if page == "scan" { model.turnTo(.scan) } }
+                if let page = UserDefaults.standard.string(forKey: "show") { if page == "pick" { picking = true } else { model.pairing = true; if page == "scan" { model.turnTo(.scan) } } }
             }
             .onChange(of: calm) { stage.calm = calm }
             .onChange(of: phase) { desk.moved(to: phase) }
@@ -156,6 +157,7 @@ struct Home: View {
                 Text(verbatim: words).font(.system(size: 24, weight: .semibold)).foregroundStyle(Color(hex: 0xf6f3fc))
                     .multilineTextAlignment(.center).lineLimit(2).padding(.horizontal, 64).padding(.top, 12).allowsHitTesting(false)
             }
+            if model.parts.count > 1, model.offer == nil, !model.pairing { parts.padding(.top, words.isEmpty ? 2 : 56).allowsHitTesting(false) }
             HStack {
                 Spacer()
                 Button("Devices") { model.pairing.toggle() }.buttonStyle(Glass())
@@ -165,6 +167,23 @@ struct Home: View {
             if let offer = model.offer { ask(offer).padding(.horizontal, 12) }
         }
         .padding(.top, max(14, top + 4))
+    }
+
+    /// One line for each device, when sending to several.
+    private var parts: some View {
+        VStack(spacing: 6) {
+            ForEach(model.parts.prefix(6)) { part in
+                HStack(spacing: 10) {
+                    Text(verbatim: part.name).foregroundStyle(Color(hex: 0xf4f1fa)).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Text(part.word).monospacedDigit().foregroundStyle(Color(hex: part.failed ? 0xffb4c0 : 0xcdbcf7)).fixedSize()
+                }
+                .font(.system(size: 14)).lineLimit(1).padding(.horizontal, 13).frame(width: 250, height: 34)
+                .background(Color(hex: 0x17121f, 0.9), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+            }
+            if model.parts.count > 6 { Text("and \(model.parts.count - 6) more").font(.system(size: 13)).foregroundStyle(Color(hex: 0xcfc8dd)) }
+        }
     }
 
     private func ask(_ offer: Event) -> some View {
@@ -233,22 +252,15 @@ struct Home: View {
             Button("Clear") { model.putAway(); desk.tidy() }.buttonStyle(Glass())
         } else {
             Button { model.target == nil ? model.pairing = true : model.send() } label: {
-                Text(verbatim: model.target.map { "Send to \($0.name)" } ?? "Pair a device").truncationMode(.middle).frame(maxWidth: wide ? .infinity : 200).fixedSize(horizontal: !wide, vertical: false)
+                Text(verbatim: model.target == nil ? "Pair a device" : "Send to \(model.who)").truncationMode(.middle).frame(maxWidth: wide ? .infinity : 200).fixedSize(horizontal: !wide, vertical: false)
             }
             .buttonStyle(Glass(main: true)).disabled(model.target != nil && !model.canSend)
             if !model.devices.isEmpty {
-                Menu {
-                    ForEach(model.devices) { device in
-                        Button { model.to = device.id } label: {
-                            if device.id == model.to { Label(device.near ? device.name : "\(device.name) (not seen)", systemImage: "checkmark") }
-                            else { Text(verbatim: device.near ? device.name : "\(device.name) (not seen)") }
-                        }
+                Button { picking.toggle() } label: { Image(systemName: "chevron.down") }
+                    .buttonStyle(Glass()).fixedSize().accessibilityLabel("Choose a device")
+                    .popover(isPresented: $picking, arrowEdge: .top) {
+                        Chooser(model: model, close: { picking = false }).presentationCompactAdaptation(.popover)
                     }
-                    Divider()
-                    Button("Manage devices") { model.pairing = true }
-                } label: { Image(systemName: "chevron.down") }
-                    .menuStyle(.button)
-                    .menuIndicator(.hidden).buttonStyle(Glass()).fixedSize().accessibilityLabel("Choose a device")
             }
         }
     }
@@ -262,6 +274,46 @@ struct Home: View {
                 status
                 HStack(spacing: 8) { adders; actions(true) }
             }.padding(.horizontal, 14).padding(.vertical, 12)
+        }
+    }
+}
+
+/// Chooses who to send to: a name for only that one, the circles for several.
+private struct Chooser: View {
+    let model: Model
+    var close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if model.devices.count > 1 {
+                Text("Choose a name to send only there, or the circles to send to several.")
+                    .font(.system(size: 13)).foregroundStyle(Color(hex: 0xb7b0c6)).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 8).padding(.bottom, 6)
+            }
+            let rows = VStack(spacing: 2) { ForEach(model.devices) { row($0) } }
+            if model.devices.count > 6 { ScrollView { rows }.frame(height: 290) } else { rows }
+            Button { close(); model.pairing = true } label: { Text("Manage devices").foregroundStyle(Color(hex: 0xcdbcf7)).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).padding(.horizontal, 8).contentShape(Rectangle()) }.buttonStyle(.plain)
+        }
+        .font(.system(size: 15)).padding(12).frame(width: 300).background(Color(hex: 0x1c1628)).preferredColorScheme(.dark)
+    }
+
+    private func row(_ device: Device) -> some View {
+        let chosen = model.to.contains(device.id)
+        return HStack(spacing: 4) {
+            if model.devices.count > 1 {
+                Button { model.toggle(device) } label: {
+                    Image(systemName: chosen ? "checkmark.circle.fill" : "circle").font(.system(size: 21)).foregroundStyle(Color(hex: chosen ? 0xa07bf0 : 0x8f889e)).frame(width: 36, height: 40).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Send to \(device.name)").accessibilityValue(chosen ? "On" : "Off")
+            }
+            Button { model.choose(device); close() } label: {
+                HStack {
+                    Text(verbatim: device.name).foregroundStyle(Color(hex: 0xf4f1fa)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 6)
+                    Text(device.near ? "Ready" : "Not open").font(.system(size: 12)).foregroundStyle(Color(hex: device.near ? 0xcdbcf7 : 0x8f889e))
+                }
+                .frame(maxWidth: .infinity, minHeight: 40).padding(.horizontal, 6).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
     }
 }

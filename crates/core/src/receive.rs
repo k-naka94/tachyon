@@ -135,7 +135,7 @@ impl Receiver {
         Ok(self.listener.local_addr()?)
     }
 
-    /// Allows one new device to pair with this code for a limited time.
+    /// Allows new devices to pair with this code for a limited time.
     pub fn open_pairing(&self, code: &str, time: Duration) -> Result<()> {
         *self.pairing.lock().unwrap() = Some(Pairing {
             key: Arc::new(CodeKey::new(code)?),
@@ -229,7 +229,12 @@ impl Receiver {
         let addr = SocketAddr::new(addr.ip(), crate::DEFAULT_PORT);
         match pairing::host(&mut stream, &key, &self.store, &self.name, addr).await? {
             Some(peer) => {
-                self.close_pairing();
+                // The right code costs no try, so several devices can use it.
+                if let Some(open) = self.pairing.lock().unwrap().as_mut() {
+                    if Arc::ptr_eq(&open.key, &key) {
+                        open.tries_left += 1;
+                    }
+                }
                 self.events.paired(&peer);
             }
             None => self.events.wrong_code(),

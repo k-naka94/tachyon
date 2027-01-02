@@ -21,7 +21,10 @@ final class Model {
     let stage = Stage()
     private(set) var devices: [Device] = []
     private(set) var strangers: [Stranger] = []
-    var to = ""
+    /// The ids of the chosen devices.
+    private(set) var to: [String] = []
+    /// How each one is doing, when sending to several.
+    private(set) var parts: [Part] = []
     private(set) var note = ""
     private(set) var left = 0
     private(set) var offers: [Event] = []
@@ -47,6 +50,8 @@ final class Model {
     private(set) var address = ""
     private(set) var problem = ""
     private(set) var joining = false
+    /// Who paired last while a code was showing.
+    private(set) var joined = ""
 
     @ObservationIgnored var folderName = ""
     @ObservationIgnored var look: ([String]) -> [Item] = { _ in [] }
@@ -64,7 +69,9 @@ final class Model {
     @ObservationIgnored private var waits: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var lostAt = Date.distantPast
 
-    var target: Device? { devices.first { $0.id == to } }
+    var targets: [Device] { devices.filter { to.contains($0.id) } }
+    var target: Device? { targets.first }
+    var who: String { targets.count > 1 ? "\(targets.count) devices" : target?.name ?? "the other device" }
     var offer: Event? { offers.first }
     /// True while bytes may be moving, or someone is deciding.
     var busy: Bool { stage.phase == .flight || receiving || offer != nil }
@@ -132,12 +139,19 @@ final class Model {
         putAway()
     }
 
+    func choose(_ device: Device) { to = [device.id] }
+    /// Adds a device to the chosen ones or takes it out. One always stays.
+    func toggle(_ device: Device) {
+        if !to.contains(device.id) { to.append(device.id) } else if targets.count > 1 { to.removeAll { $0 == device.id } }
+    }
+
     func send() {
         guard stage.phase == .hold, stage.count > 0 else { return }
-        guard let target else { pairing = true; return }
-        guard core?.run(["do": "send", "to": target.id, "paths": stage.paths]) == true else { return say("Tachyon isn't ready yet. Try again in a moment.") }
+        guard target != nil else { pairing = true; return }
+        guard core?.run(["do": "send", "to": targets.map(\.id), "paths": stage.paths]) == true else { return say("Tachyon isn't ready yet. Try again in a moment.") }
         say("")
         left = 0
+        parts = []
         found()
         resetSpeed()
         shown = nil
@@ -183,11 +197,16 @@ final class Model {
     }
     func forget(_ device: Device) { core?.run(["do": "forget", "id": device.id]) }
 
-    private func endPairing() {
+    private func hideCode() {
         if !code.isEmpty { core?.run(["do": "hide_code"]) }
+        code = ""
+    }
+
+    private func endPairing() {
+        hideCode()
         endInvite()
         page = .list
-        code = ""
+        joined = ""
         problem = ""
         joining = false
     }
@@ -252,8 +271,8 @@ final class Model {
         if stage.phase == .flight {
             switch stage.answer {
             case .no: return "Everything is back."
-            case .yes: return stage.progress >= 1 ? "Finishing up on \(target?.name ?? "")" : "Sending, \(pace)"
-            case .none: return left > 0 ? "Waiting for \(target?.name ?? ""), \(left) s" : "Reaching \(target?.name ?? "")"
+            case .yes: return stage.progress >= 1 ? "Finishing up on \(who)" : "Sending, \(pace)"
+            case .none: return left > 0 ? "Waiting for \(who), \(left) s" : "Reaching \(who)"
             }
         }
         if !arrived.isEmpty { return "Saved in \(folderName)" }
@@ -314,25 +333,28 @@ final class Model {
         case "devices":
             devices = e.paired
             strangers = e.others
-            if !devices.contains(where: { $0.id == to }) { to = (devices.first { $0.near } ?? devices.first)?.id ?? "" }
+            to.removeAll { id in !devices.contains { $0.id == id } }
+            if to.isEmpty, let first = devices.first(where: \.near) ?? devices.first { to = [first.id] }
+        case "parts": if stage.phase == .flight { parts = e.parts }
         case "trouble": say(e.text, briefly: false)
         case "waiting": left = e.seconds; count()
         case "sending":
             guard stage.phase == .flight else { break }
             stage.reply(true)
             moved(e)
-        case "reconnecting": if stage.phase == .flight { dropped(target?.name ?? "the other device") }
+        case "reconnecting": if stage.phase == .flight { dropped(who) }
         case "stalled":
-            if !e.from.isEmpty { if receiving { dropped(e.from) } } else if stage.phase == .flight { dropped(target?.name ?? "the other device") }
+            if !e.from.isEmpty { if receiving { dropped(e.from) } } else if stage.phase == .flight { dropped(who) }
         case "skipped": say("Left out \(e.name), which is a link or a special file.")
         case "sent":
             found()
             stage.reply(true)
             stage.progress = 1
-            let name = target?.name ?? "the other device"
+            let name = who
             after(0.9, "sent") { [weak self] in
                 guard let self else { return }
                 self.sentTo = name
+                self.parts = []
                 self.stage.clear()
                 self.resetSpeed()
                 self.pull(0, 0)
@@ -350,6 +372,9 @@ final class Model {
             left = 0
             stage.reply(false)
             say(e.text, briefly: false)
+            // The next Send is only for those who missed it.
+            if e.why == "some" { to = e.missing }
+            after(2.5, "parts") { [weak self] in if let self, self.stage.phase == .hold { self.parts = [] } }
         case "offer":
             offers.append(e)
             stage.calling = true
@@ -385,12 +410,13 @@ final class Model {
                 self.stage.progress = -1
                 self.say("The transfer from \(e.from) stopped. It carries on if they send it again.", briefly: false)
             }
-        case "code": code = e.code; address = e.address; after(Double(e.seconds), "code") { [weak self] in self?.endPairing() }
+        case "code": code = e.code; address = e.address; after(Double(e.seconds), "code") { [weak self] in self?.hideCode() }
         case "invite": invite = e.rows; after(Double(e.seconds), "invite") { [weak self] in self?.endInvite() }
         case "code_closed": code = ""
         case "paired":
-            pairing = false
-            to = e.id
+            // A code stays on screen, because more devices can use it. Nothing is chosen behind your back.
+            if pairing || to.isEmpty { to = [e.id] }
+            if joining { pairing = false } else { joined = e.name }
             say("Paired with \(e.name).")
         case "not_paired": joining = false; problem = e.text
         default: break

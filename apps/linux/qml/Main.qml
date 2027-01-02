@@ -11,8 +11,10 @@ Window {
     color: "transparent"
 
     property var devices: []
-    property string to: ""
-    readonly property var target: devices.find(d => d.id === to) || null
+    property var to: []                // the ids of the chosen devices
+    readonly property var targets: devices.filter(d => to.includes(d.id))
+    readonly property string who: targets.length === 1 ? targets[0].name : targets.length ? targets.length + " devices" : "the other device"
+    property var parts: []             // how each one is doing, when sending to several
     property string note: ""
     property int left: 0
     property var offers: []
@@ -35,9 +37,9 @@ Window {
     function paste() { const got = link.paste(); got.length ? add(got) : note = "There is nothing to paste yet. Copy something first." }
     function send() {
         if (stage.phase !== "hold" || !stage.count) return
-        if (!target) { pair.open(); return }
-        note = ""; speed = ""; left = 0; found()
-        link.run({ do: "send", to: to, paths: stage.paths() })
+        if (!targets.length) { pair.open(); return }
+        note = ""; parts = []; speed = ""; left = 0; found()
+        link.run({ do: "send", to: targets.map(d => d.id), paths: stage.paths() })
         stage.send(); sound.play("send")
     }
     function moved(e) {
@@ -83,7 +85,6 @@ Window {
     }
 
     readonly property string status: {
-        const who = target ? target.name : ""
         if (lost) return receiving ? "Nothing is lost. It carries on when " + lost + " is back." : "Nothing is lost. Trying to reach " + lost + " again."
         if (note) return note
         if (receiving) return stage.progress >= 0 ? "Receiving, " + Math.floor(stage.progress * 100) + "%" + (speed ? ", " + speed : "") : "Receiving"
@@ -103,20 +104,25 @@ Window {
             switch (e.is) {
             case "devices":
                 win.devices = e.paired; pair.others = e.others
-                if (!e.paired.some(d => d.id === win.to)) { const near = e.paired.find(d => d.near) || e.paired[0]; win.to = near ? near.id : "" }
+                win.to = win.to.filter(id => e.paired.some(d => d.id === id))
+                if (!win.to.length && e.paired.length) win.to = [(e.paired.find(d => d.near) || e.paired[0]).id]
                 break
             case "ready": win.folderName = e.folder.split("/").pop(); break
             case "trouble": win.note = e.text; if (pair.visible) pair.problem = e.text; break
             case "waiting": win.left = e.seconds; break
             case "sending": stage.reply(true); win.moved(e); break
-            case "reconnecting": win.dropped(win.target ? win.target.name : "the other device"); break
-            case "stalled": win.dropped(e.from || (win.target ? win.target.name : "the other device")); break
+            case "parts": win.parts = e.parts; break
+            case "reconnecting": win.dropped(win.who); break
+            case "stalled": win.dropped(e.from || (win.who)); break
             case "skipped": win.note = "Left out " + e.name + ", which is a link or a special file."; quiet.restart(); break
             case "sent": win.found(); stage.reply(true); stage.progress = 1; sentPause.restart(); break
             case "not_sent": 
                 // Heard already if the connection was lost only a moment ago.
                 if (stage.phase === "flight" && stage.answer !== "no" && !(win.lost && Date.now() - win.lostAt < 2500)) sound.play("back")
-                win.found(); sound.pull(0, 0); stage.progress = -1; win.left = 0; stage.reply(false, e.text); win.note = e.text; break
+                win.found(); sound.pull(0, 0); stage.progress = -1; win.left = 0; stage.reply(false, e.text); win.note = e.text
+                // The next Send is only for those who missed it.
+                if (e.why === "some") win.to = e.missing
+                partsRest.restart(); break
             case "offer":
                 win.offers = win.offers.concat([e]); sound.play("offer")
                 if (!win.active) { link.notify(e.from + " wants to send you something", win.about(e)); win.alert(0) }
@@ -143,8 +149,10 @@ Window {
             case "invite": pair.rows = e.rows; inviteEnds.interval = e.seconds * 1000; inviteEnds.restart(); break
             case "code_closed": pair.code = ""; break
             case "paired":
-                if (pair.code) link.run({ do: "hide_code" })
-                pair.rows = []; pair.visible = false; pair.code = ""; win.to = e.id; win.note = "Paired with " + e.name + "."; quiet.restart()
+                // A code stays on screen, because more devices can use it. Nothing is chosen behind your back.
+                if (pair.visible || !win.to.length) win.to = [e.id]
+                if (pair.busy) pair.visible = false; else pair.joined = e.name
+                win.note = "Paired with " + e.name + "."; quiet.restart()
                 break
             case "not_paired": pair.busy = false; pair.problem = e.text; break
             }
@@ -164,7 +172,7 @@ Window {
     Connections { target: sound; function onOnChanged() { win.hum() } }
     Binding { target: link; property: "busy"; value: stage.phase === "flight" || win.receiving }
     Timer { id: quiet; interval: 5000; onTriggered: win.note = "" }
-    Timer { id: sentPause; interval: 900; onTriggered: { win.sentTo = win.target ? win.target.name : "the other device"; stage.finish(); stage.progress = -1; sound.pull(0, 0); sound.play("done"); sentNote.restart() } }
+    Timer { id: sentPause; interval: 900; onTriggered: { win.sentTo = win.who; win.parts = []; stage.finish(); stage.progress = -1; sound.pull(0, 0); sound.play("done"); sentNote.restart() } }
     Timer {
         id: gaveUp
         property string from: ""
@@ -174,6 +182,7 @@ Window {
             win.note = "The transfer from " + from + " stopped. It carries on if they send it again."
         }
     }
+    Timer { id: partsRest; interval: 2500; onTriggered: if (stage.phase === "hold") win.parts = [] }
     Timer { id: sentNote; interval: 3200; onTriggered: win.sentTo = "" }
     Timer { id: codeEnds; onTriggered: if (pair.code) link.run({ do: "hide_code" }) }
     Timer { id: inviteEnds; onTriggered: pair.endInvite() }
@@ -217,6 +226,23 @@ Window {
             visible: text !== ""; color: "#f6f3fc"; font.pixelSize: 26; font.weight: Font.DemiBold
             text: win.lost && !win.offer && !pair.visible ? "Lost the connection to " + win.lost : drop.containsDrag ? "Let go to drop it in" : win.offer || pair.visible ? "" : win.sentTo && !stage.count ? "It's all on " + win.sentTo : win.arrivedPaths.length ? "From " + win.arrivedFrom : !stage.count && stage.phase === "hold" && !win.receiving ? "Drop anything in here" : ""
             textFormat: Text.PlainText
+        }
+
+        // ---- one line for each device, when sending to several ----
+        Column {
+            anchors.horizontalCenter: parent.horizontalCenter; y: win.lost ? 76 : 34; z: 500; spacing: 6
+            visible: win.parts.length > 1 && !win.offer && !pair.visible && !preview.open
+            Repeater {
+                model: win.parts.slice(0, 6)
+                Rectangle {
+                    required property var modelData
+                    readonly property string word: ({ reaching: "Reaching", waiting: "Waiting", sending: modelData.percent + "%", lost: "Reconnecting", sent: "Done", declined: "Declined", no_answer: "No answer", no_space: "No space" })[modelData.state] || "Couldn't send"
+                    width: 290; height: 34; radius: 11; color: "#e617121f"; border.width: 1; border.color: "#24ffffff"
+                    Text { x: 13; width: parent.width - 36 - how.width; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: modelData.name; color: "#f4f1fa"; font.pixelSize: 14; textFormat: Text.PlainText }
+                    Text { id: how; anchors.right: parent.right; anchors.rightMargin: 13; anchors.verticalCenter: parent.verticalCenter; text: parent.word; font.pixelSize: 14; color: ["declined", "no_answer", "no_space", "changed", "failed"].includes(modelData.state) ? "#ffb4c0" : "#cdbcf7" }
+                }
+            }
+            Text { visible: win.parts.length > 6; anchors.horizontalCenter: parent.horizontalCenter; text: "and " + (win.parts.length - 6) + " more"; color: "#cfc8dd"; font.pixelSize: 13 }
         }
 
         // ---- someone wants to send us something ----
@@ -278,7 +304,7 @@ Window {
                 PushButton { visible: win.arrivedPaths.length > 0 && stage.phase === "hold"; text: "Show in folder"; onClicked: link.show(win.arrivedPaths) }
                 PushButton { visible: win.arrivedPaths.length > 0 && stage.phase === "hold"; text: "Clear"; onClicked: { win.arrivedPaths = []; stage.forget() } }
                 PushButton { visible: stage.phase === "flight"; text: "Cancel"; enabled: stage.answer !== "no" && stage.progress < 1; onClicked: link.run({ do: "cancel" }) }
-                PushButton { objectName: "send"; visible: stage.phase === "hold" && !win.arrivedPaths.length; main: true; enabled: !win.target || stage.count > 0 && !win.receiving; width: Math.min(implicitWidth, 230); text: win.target ? "Send to " + win.target.name : "Pair a device"; onClicked: win.target ? win.send() : pair.open() }
+                PushButton { objectName: "send"; visible: stage.phase === "hold" && !win.arrivedPaths.length; main: true; enabled: !win.targets.length || stage.count > 0 && !win.receiving; width: Math.min(implicitWidth, 230); text: win.targets.length ? "Send to " + win.who : "Pair a device"; onClicked: win.targets.length ? win.send() : pair.open() }
                 PushButton { visible: stage.phase === "hold" && win.devices.length > 0 && !win.arrivedPaths.length; text: "▾"; Accessible.name: "Choose a device"; onClicked: menu.visible = !menu.visible }
             }
         }
@@ -287,18 +313,40 @@ Window {
             id: menu
             visible: false; z: 700
             anchors.right: parent.right; anchors.rightMargin: 14; anchors.bottom: bar.top; anchors.bottomMargin: 8
-            width: 290; height: list.implicitHeight + 16
+            width: 310; height: list.implicitHeight + 16
             Column {
                 id: list
                 x: 8; y: 8; width: parent.width - 16
-                Repeater {
+                Text { visible: win.devices.length > 1; width: parent.width; leftPadding: 10; rightPadding: 10; topPadding: 6; bottomPadding: 8; wrapMode: Text.Wrap; text: "Click a name to send only there, or the circles to send to several."; color: "#b7b0c6"; font.pixelSize: 13 }
+                Flickable {
+                    width: parent.width; height: Math.min(contentHeight, 44 * 6.5); contentHeight: rows.implicitHeight; clip: true; boundsBehavior: Flickable.StopAtBounds
+                    Column {
+                    id: rows
+                    width: parent.width
+                    Repeater {
                     model: win.devices
                     Rectangle {
+                        id: line
                         required property var modelData
-                        width: list.width; height: 44; radius: 10; color: pick.containsMouse || modelData.id === win.to ? "#1effffff" : "transparent"
-                        Rectangle { x: 12; anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: modelData.near ? "#a98be8" : "#4c4658" }
-                        Text { x: 30; width: parent.width - 42; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: modelData.name; color: "#f4f1fa"; font.pixelSize: 15; textFormat: Text.PlainText }
-                        MouseArea { id: pick; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { win.to = modelData.id; menu.visible = false } }
+                        readonly property bool chosen: win.to.includes(modelData.id)
+                        width: rows.width; height: 44; radius: 10; color: pick.containsMouse ? "#1effffff" : "transparent"
+                        MouseArea { id: pick; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { win.to = [line.modelData.id]; menu.visible = false } }
+                        Rectangle {
+                            id: tick
+                            x: 8; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24; radius: 12; visible: win.devices.length > 1
+                            color: line.chosen ? "#8a5ce6" : "transparent"; border.width: 2; border.color: line.chosen ? "#8a5ce6" : hover.containsMouse ? "#b9a2ee" : "#66ffffff"
+                            Accessible.role: Accessible.CheckBox; Accessible.name: "Send to " + line.modelData.name; Accessible.checked: line.chosen
+                            Text { anchors.centerIn: parent; visible: line.chosen; text: "✓"; color: "#ffffff"; font.pixelSize: 14; font.weight: Font.Bold }
+                            MouseArea {
+                                id: hover
+                                anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: { const id = line.modelData.id; if (!line.chosen) win.to = win.to.concat([id]); else if (win.to.length > 1) win.to = win.to.filter(x => x !== id) }
+                            }
+                        }
+                        Text { x: tick.visible ? 42 : 14; width: parent.width - x - 84; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: line.modelData.name; color: "#f4f1fa"; font.pixelSize: 15; textFormat: Text.PlainText }
+                        Text { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: line.modelData.near ? "Ready" : "Not open"; color: line.modelData.near ? "#cdbcf7" : "#8f889e"; font.pixelSize: 12 }
+                    }
+                    }
                     }
                 }
                 Rectangle {

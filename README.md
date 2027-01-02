@@ -1,7 +1,7 @@
 # Tachyon
 
 Sends files, folders, photos and text straight between your own devices over the local network.
-It has an app for Linux and Mac. Android and iPhone versions are on their way.
+It has apps for Linux, Mac and Android, and a Home Screen version for iPhone.
 
 Get it from the [releases page](https://github.com/k-naka94/tachyon/releases/latest).
 
@@ -55,9 +55,17 @@ when the same things are sent again.
 
 `sh tachyon.sh` runs the version without a window, on a Mac or on Linux. Run it alone to see every command.
 
+## Several devices at once
+
+Pair as many devices as you like, and they stay paired until you remove them. An iPhone can also pair
+with several computers: in Tachyon on the iPhone, add a computer and scan its code. To send to more than
+one device, pick them in the menu beside Send. Each one gets its own direct connection and accepts or
+declines for itself.
+
 ## How it stays safe
 
-- Devices pair once with a one-time code. Anything not paired is refused before it can say
+- Devices pair once, with a code that runs out. While it is open, one code can pair several
+  devices. Anything not paired is refused before it can say
   anything, and nothing is saved until the receiving person accepts.
 - Everything is encrypted with TLS 1.3, and each device only accepts the exact key it paired with.
 - If the connection drops, the app says so and carries on by itself when it is back.
@@ -67,7 +75,7 @@ when the same things are sent again.
   it is open. UDP port 47810 is open only while an iPhone is paired or being paired.
 - An iPhone uses a web page, which talks straight to your computer. The website only hands out
   the page and never sees your files. The code you scan carries the computer's fingerprint and a
-  word that works once. After that, the iPhone proves itself with a key that can't be copied off it.
+  random word that works for a short time and for at most 12 iPhones. After that, the iPhone proves itself with a key that can't be copied off it.
 - To be found, a device announces a random number on the local network, with a tag that only its
   paired devices recognise. It shows its name only while a pairing code is open. Finding a device doesn't mean trusting it: the key is checked every time.
 

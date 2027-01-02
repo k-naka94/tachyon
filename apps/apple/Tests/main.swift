@@ -119,7 +119,9 @@ func run() async throws {
     a.model.join(at: a.model.strangers[0].at, code: "aaaa-aaaa-aaaa")
     await wait("a wrong code is refused", both) { !a.model.problem.isEmpty && !a.model.joining }
     a.model.join(at: a.model.strangers[0].at, code: b.model.code)
-    await wait("they pair", both) { !a.model.pairing && !b.model.pairing && a.model.target?.name == "iPhone" }
+    await wait("they pair", both) { !a.model.pairing && b.model.pairing && b.model.joined == "Mac" && a.model.target?.name == "iPhone" }
+    check(!b.model.code.isEmpty, "the code stays for the next device")
+    b.model.pairing = false
     meet()
     await wait("they see each other", both) { a.model.target?.near == true && b.model.target?.near == true }
 

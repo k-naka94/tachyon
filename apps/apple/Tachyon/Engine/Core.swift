@@ -13,6 +13,29 @@ struct Stranger: Decodable, Identifiable, Equatable, Sendable {
     var id: String { at }
 }
 
+/// How one device is doing, when sending to several.
+struct Part: Decodable, Identifiable, Equatable, Sendable {
+    var id: String
+    var name: String
+    var state: String
+    var percent: Int
+
+    var failed: Bool { !["reaching", "waiting", "sending", "lost", "sent"].contains(state) }
+    var word: String {
+        switch state {
+        case "reaching": "Reaching"
+        case "waiting": "Waiting"
+        case "sending": "\(percent)%"
+        case "lost": "Reconnecting"
+        case "sent": "Done"
+        case "declined": "Declined"
+        case "no_answer": "No answer"
+        case "no_space": "No space"
+        default: "Couldn't send"
+        }
+    }
+}
+
 /// Something the core says. `crates/bridge/src/lib.rs` lists what each kind carries.
 struct Event: Decodable, Sendable {
     var kind = ""
@@ -22,12 +45,13 @@ struct Event: Decodable, Sendable {
     var speed: UInt64 = 0, pull = 0.0, rise = 0.0
     var names: [String] = [], rows: [String] = [], places: [String] = []
     var paired: [Device] = [], others: [Stranger] = []
+    var parts: [Part] = [], missing: [String] = []
     var service = "", instance = "", record: [String: String] = [:]
 
     private enum Key: String, CodingKey {
         case kind = "is", topLevel = "top_level"
         case id, name, from, text, folder, code, address, why, seconds, count, files, port
-        case offer, done, total, bytes, names, rows, places, paired, others, service, instance, speed, pull, rise
+        case offer, done, total, bytes, names, rows, places, paired, others, service, instance, speed, pull, rise, parts, missing
     }
 
     init(from decoder: Decoder) throws {
@@ -40,6 +64,7 @@ struct Event: Decodable, Sendable {
         read(.total, &total); read(.bytes, &bytes); read(.names, &names); read(.rows, &rows); read(.places, &places); read(.paired, &paired)
         read(.others, &others); read(.service, &service); read(.instance, &instance); read(.text, &record)
         read(.speed, &speed); read(.pull, &pull); read(.rise, &rise)
+        read(.parts, &parts); read(.missing, &missing)
     }
 }
 

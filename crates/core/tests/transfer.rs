@@ -260,14 +260,38 @@ async fn pairing_needs_the_right_code_and_an_open_window() -> Test {
     // Capital letters and missing dashes don't matter.
     join(code.replace('-', "").to_uppercase()).await?;
     assert_eq!(p.receiver_store.peers()?.len(), 1);
-    assert!(join(code.clone()).await.is_err(), "a code works once");
+
+    // Others can use the same code until its window closes, even all at once.
+    let others: Vec<_> = (0..12).map(|_| tempfile::tempdir().unwrap()).collect();
+    let stores: Vec<_> = others
+        .iter()
+        .map(|d| Store::open(d.path()).unwrap())
+        .collect();
+    let joins = stores
+        .iter()
+        .map(|s| join_pairing(s, p.addr, &code, "sender"));
+    let mut left = joins.map(Box::pin).collect::<Vec<_>>();
+    let (first, rest) = left.split_at_mut(6);
+    for six in [first, rest] {
+        let [a, b, c, d, e, f] = six else {
+            unreachable!()
+        };
+        let all = tokio::join!(a, b, c, d, e, f);
+        assert!(all.0.is_ok() && all.1.is_ok() && all.2.is_ok());
+        assert!(all.3.is_ok() && all.4.is_ok() && all.5.is_ok());
+    }
+    let peers = p.receiver_store.peers()?;
+    let names: std::collections::HashSet<_> = peers.iter().map(|d| &d.name).collect();
+    assert_eq!((peers.len(), names.len()), (13, 13));
+    p.receiver.close_pairing();
+    assert!(join(code.clone()).await.is_err(), "the window is closed");
 
     // Guessing closes the window.
     p.receiver.open_pairing(&code, Duration::from_secs(60))?;
     for _ in 0..10 {
         assert!(join(new_code()?).await.is_err());
     }
-    assert!(join(code).await.is_err(), "too many wrong codes");
+    assert!(join(code.clone()).await.is_err(), "too many wrong codes");
     Ok(())
 }
 

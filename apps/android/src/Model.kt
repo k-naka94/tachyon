@@ -16,7 +16,11 @@ class Model {
     val stage = Stage()
     var devices: List<Device> = emptyList(); private set
     var strangers: List<Stranger> = emptyList(); private set
-    var to = ""
+    /** The ids of the chosen devices. */
+    var to: List<String> = emptyList(); private set
+    private var parts: List<Part> = emptyList()
+    /** Who paired last while a code was showing. */
+    var joined = ""; private set
     var note = ""; private set
     private var left = 0L
     private val offers = mutableListOf<Event>()
@@ -52,7 +56,9 @@ class Model {
     private val waits = HashMap<String, Runnable>()
     private var lostAt = 0L
 
-    val target get() = devices.find { it.id == to }
+    val targets get() = devices.filter { it.id in to }
+    val target get() = targets.firstOrNull()
+    val who get() = if (targets.size > 1) "${targets.size} devices" else target?.name ?: "the other device"
     val offer get() = offers.firstOrNull()
     val running get() = core != null
     val busy get() = stage.phase == Stage.Phase.FLIGHT || receiving || saving || offer != null
@@ -122,11 +128,20 @@ class Model {
         say("")
     }
 
+    fun choose(device: Device) { to = listOf(device.id); changed() }
+
+    /** Adds a device to the chosen ones or takes it out. One always stays. */
+    fun toggle(device: Device) {
+        if (device.id !in to) to = to + device.id else if (targets.size > 1) to = to - device.id
+        changed()
+    }
+
     fun send() {
         if (stage.phase != Stage.Phase.HOLD || stage.count == 0) return
-        val target = target ?: return pair(true)
-        if (core?.run("send", "to" to target.id, "paths" to stage.paths) != true) return say("Tachyon isn't ready yet. Try again in a moment.")
+        if (target == null) return pair(true)
+        if (core?.run("send", "to" to targets.map { it.id }, "paths" to stage.paths) != true) return say("Tachyon isn't ready yet. Try again in a moment.")
         left = 0
+        parts = emptyList()
         found()
         resetSpeed()
         shown = null
@@ -161,7 +176,7 @@ class Model {
         pairing = open
         if (!open) {
             if (code.isNotEmpty()) core?.run("hide_code")
-            code = ""; problem = ""; joining = false
+            code = ""; problem = ""; joining = false; joined = ""
         }
         changed()
     }
@@ -240,19 +255,28 @@ class Model {
     val status: String
         get() {
             val pace = "${maxOf(0, percent)}%" + (if (speed.isEmpty()) "" else ", $speed")
-            val who = target?.name ?: ""
             if (lost.isNotEmpty()) return if (receiving) "Nothing is lost. It carries on when $lost is back." else "Nothing is lost. Trying to reach $lost again."
             if (note.isNotEmpty()) return note
             if (saving) return "Saving to Downloads"
             if (receiving) return if (percent >= 0) "Receiving, $pace" else "Receiving"
             if (stage.phase == Stage.Phase.FLIGHT) return when (stage.answer) {
                 Stage.Answer.NO -> "Everything is back."
-                Stage.Answer.YES -> if (stage.progress >= 1) "Finishing up on $who" else "Sending, $pace"
+                Stage.Answer.YES -> if (parts.size > 1) parts.joinToString(", ") { "${it.name}: ${word(it)}" } else if (stage.progress >= 1) "Finishing up on $who" else "Sending, $pace"
                 Stage.Answer.NONE -> if (left > 0) "Waiting for $who, $left s" else "Reaching $who"
             }
             if (arrived) return "Saved in Downloads, under Tachyon"
             return if (stage.count > 0) stage.summary else "Add or paste something to send"
         }
+
+    private fun word(part: Part) = when (part.state) {
+        "sending" -> "${part.percent}%"
+        "sent" -> "done"
+        "no_answer" -> "no answer"
+        "no_space" -> "no space"
+        "lost" -> "reconnecting"
+        "waiting", "reaching", "declined" -> part.state
+        else -> "couldn't send"
+    }
 
     val title: String
         get() = when {
@@ -296,13 +320,15 @@ class Model {
 
     fun heard(e: Event) {
         val flying = stage.phase == Stage.Phase.FLIGHT
-        val other = target?.name ?: "the other device"
+        val other = who
         when (e.kind) {
             "devices" -> {
                 devices = e.paired
                 strangers = e.others
-                if (target == null) to = (devices.find { it.near } ?: devices.firstOrNull())?.id ?: ""
+                to = to.filter { id -> devices.any { it.id == id } }
+                if (to.isEmpty()) to = listOfNotNull((devices.find { it.near } ?: devices.firstOrNull())?.id)
             }
+            "parts" -> if (flying) parts = e.parts
             "trouble" -> say(e.text("text"), false)
             "waiting" -> { left = e.whole("seconds"); count() }
             "sending" -> if (flying) { stage.reply(true); moved(e) }
@@ -333,6 +359,8 @@ class Model {
                 left = 0
                 stage.reply(false)
                 say(e.text("text"), false)
+                // The next Send is only for those who missed it.
+                if (e.text("why") == "some") to = e.list("missing")
             }
             "offer" -> { offers += e; stage.calling = true; play(Clip.OFFER) }
             "withdrawn" -> offers.find { it.whole("offer") == e.whole("offer") }?.let {
@@ -369,9 +397,14 @@ class Model {
                     say("The transfer from ${e.text("from")} stopped. It carries on if they send it again.", false)
                 }
             }
-            "code" -> { code = e.text("code"); address = e.text("address"); after(e.whole("seconds").toDouble(), "code") { code = "" } }
+            "code" -> { code = e.text("code"); address = e.text("address"); after(e.whole("seconds").toDouble(), "code") { if (code.isNotEmpty()) core?.run("hide_code"); code = "" } }
             "code_closed" -> code = ""
-            "paired" -> { pair(false); to = e.text("id"); say("Paired with ${e.text("name")}.") }
+            "paired" -> {
+                // A code stays on screen, because more devices can use it. Nothing is chosen behind your back.
+                if (pairing || to.isEmpty()) to = listOf(e.text("id"))
+                if (joining) pair(false) else joined = e.text("name")
+                say("Paired with ${e.text("name")}.")
+            }
             "not_paired" -> { joining = false; problem = e.text("text") }
         }
         changed()
